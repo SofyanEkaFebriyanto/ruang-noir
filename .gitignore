@@ -3,3 +3,5 @@ target/
 *.db
 watcher/config.json
 watcher/state.json
+node_modules/
+app/src-tauri/gen/
