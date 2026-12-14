@@ -1,3 +1,5 @@
 target/
 .superpowers/
 *.db
+watcher/config.json
+watcher/state.json
