@@ -117,6 +117,9 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
     let (events, _) = broadcast::channel(256);
     let state = AppState { db: Arc::new(Mutex::new(conn)), cfg, events };
     Ok(Router::new()
+        .route("/", get(|| async {
+            axum::response::Html(include_str!("../../app/ui/index.html"))
+        }))
         .route("/health", get(|| async { "ok" }))
         .route("/messages", post(post_message).get(list_messages))
         .route("/decisions", post(post_decision))

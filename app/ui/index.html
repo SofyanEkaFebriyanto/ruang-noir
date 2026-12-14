@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruang Noir</title>
+<style>
+  :root{
+    --bg:#0a0a0b; --panel:#121214; --panel2:#17171a; --line:#26262b;
+    --text:#f2f2f0; --muted:#9a9aa3; --accent:#3b82f6;
+    --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:ui-sans-system,system-ui,"Segoe UI",Roboto,sans-serif;font-size:15px}
+  button{font:inherit;cursor:pointer}
+  button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .layout{display:grid;grid-template-columns:240px 1fr 300px;height:100dvh}
+  aside{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto}
+  aside.right{border-right:0;border-left:1px solid var(--line)}
+  h1{font-size:17px;margin:0 0 4px;letter-spacing:.02em}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+  .nav-item{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);
+    padding:9px 10px;border-radius:8px;min-height:44px}
+  .nav-item.active{background:var(--panel2)}
+  .nav-item[disabled]{color:var(--muted);cursor:default}
+  .agent{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);
+    border-radius:10px;margin-bottom:8px;background:var(--panel2)}
+  .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .agent b{display:block;font-size:14px}
+  .agent span{color:var(--muted);font-size:12px}
+  .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11px;
+    padding:2px 8px;border-radius:999px;display:none}
+  .badge.on{display:block}
+  main{display:flex;flex-direction:column;min-width:0}
+  .room-head{padding:14px 18px;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:10px}
+  .room-head b{font-size:16px}
+  .conn{margin-left:auto;color:var(--muted);font-size:12px}
+  .conn.on{color:var(--sebar)}
+  #messages{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+  .msg{max-width:720px}
+  .msg .meta{font-size:12px;color:var(--muted);margin-bottom:3px}
+  .msg .meta b{color:var(--text);font-size:13px}
+  .msg .body{white-space:pre-wrap;word-break:break-word;line-height:1.5}
+  .msg .quote{border-left:3px solid var(--line);padding:4px 10px;color:var(--muted);
+    font-size:13px;margin-bottom:5px;white-space:pre-wrap}
+  .msg .att{display:inline-block;margin-top:6px;color:var(--accent);font-size:13px}
+  .msg .reply-btn{background:none;border:0;color:var(--muted);font-size:12px;padding:4px 0;min-height:32px}
+  .decision{border:1px solid var(--accent);border-radius:12px;padding:14px;max-width:720px;background:var(--panel)}
+  .decision p{margin:0 0 10px}
+  .decision .opts{display:flex;gap:8px;flex-wrap:wrap}
+  .decision button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:8px;padding:10px 16px;min-height:44px}
+  .decision button:hover{border-color:var(--accent)}
+  .decision .done{color:var(--muted);font-size:13px}
+  .empty{color:var(--muted);text-align:center;margin:auto;max-width:340px;line-height:1.6}
+  .composer{border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
+  .reply-bar{display:none;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-bottom:8px}
+  .reply-bar.on{display:flex}
+  .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
+  .composer-row{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
+  .send{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:0 14px;min-height:44px}
+  .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
+    border:1px solid var(--line);border-radius:16px}
+  .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;padding:12px;margin:8px 0;font:inherit}
+  .pairing button{width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;
+    padding:13px;font-weight:600;min-height:48px}
+  .err{color:var(--gaet);font-size:13px;min-height:18px}
+  .tabs{display:none}
+  @media (max-width:860px){
+    .layout{grid-template-columns:1fr}
+    aside{display:none}
+    aside.right{display:none}
+    body[data-tab="approve"] aside.right{display:block;border-left:0}
+    body[data-tab="approve"] main{display:none}
+    body[data-tab="tooling"] aside.left{display:block}
+    body[data-tab="tooling"] main{display:none}
+    .tabs{display:flex;border-top:1px solid var(--line);background:var(--panel);
+      position:fixed;bottom:0;left:0;right:0}
+    .tabs button{flex:1;background:none;border:0;color:var(--muted);padding:14px 0;min-height:52px}
+    .tabs button.active{color:var(--text);font-weight:600}
+    main{padding-bottom:52px}
+  }
+</style>
+</head>
+<body data-tab="ruang">
+<div class="layout" id="app" hidden>
+  <aside class="left">
+    <h1>Ruang Noir</h1>
+    <p class="sub">Meja komando tim Muse</p>
+    <button class="nav-item active">Ruang tim</button>
+    <button class="nav-item" disabled>Tooling, menyusul</button>
+    <button class="nav-item" disabled>Conversation, menyusul</button>
+  </aside>
+  <main>
+    <div class="room-head"><b>Ruang tim</b><span class="conn" id="conn">menghubungkan</span></div>
+    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, atau @noir.</div></div>
+    <div class="composer">
+      <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
+      <div class="composer-row">
+        <button class="attach" id="attachBtn" type="button">Lampiran</button>
+        <input type="file" id="fileInput" hidden>
+        <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim"></textarea>
+        <button class="send" id="sendBtn" type="button">Kirim</button>
+      </div>
+    </div>
+  </main>
+  <aside class="right">
+    <h1>Hub Muse</h1>
+    <p class="sub">Panel approve menyusul di spike dua</p>
+    <div id="agents"></div>
+  </aside>
+</div>
+
+<div class="pairing" id="pairing" hidden>
+  <h1>Sambungkan perangkat</h1>
+  <p class="sub">Masukkan alamat hub dan kode pairing sekali pakai dari hub.</p>
+  <label>Alamat hub<input id="hubUrl" placeholder="https://hub.contoh.id"></label>
+  <label>Kode pairing<input id="pairCode" placeholder="kode 12 karakter" autocomplete="off"></label>
+  <p class="err" id="pairErr"></p>
+  <button id="pairBtn" type="button">Sambungkan</button>
+</div>
+
+<nav class="tabs">
+  <button data-tab-btn="tooling" type="button">Tooling</button>
+  <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
+  <button data-tab-btn="approve" type="button">Approve</button>
+</nav>
+
+<script>
+const AGENTS = [
+  ["rakit","Rakit","coding"],["gaet","Gaet","marketing"],["kulik","Kulik","riset"],
+  ["sebar","Sebar","sosmed"],["noir","Noir","asisten"]
+];
+const $ = id => document.getElementById(id);
+const store = {
+  get hub(){ return localStorage.getItem("rn_hub") || "" },
+  get token(){ return localStorage.getItem("rn_token") || "" },
+  set(hub, token){ localStorage.setItem("rn_hub", hub); localStorage.setItem("rn_token", token); }
+};
+let lastId = 0, replyTo = null, seen = new Set();
+
+function renderAgents(){
+  $("agents").innerHTML = AGENTS.map(([id,name,role]) =>
+    `<div class="agent"><span class="dot" style="background:var(--${id})"></span>
+     <div><b>${name}</b><span id="status-${id}">${role}</span></div>
+     <span class="badge" id="badge-${id}">approve</span></div>`).join("");
+}
+renderAgents();
+
+document.querySelectorAll("[data-tab-btn]").forEach(btn => {
+  btn.onclick = () => {
+    document.body.dataset.tab = btn.dataset.tabBtn;
+    document.querySelectorAll("[data-tab-btn]").forEach(b =>
+      b.classList.toggle("active", b === btn));
+  };
+});
+
+async function api(path, opts = {}){
+  const res = await fetch(store.hub + path, {
+    ...opts,
+    headers: { "Authorization": "Bearer " + store.token,
+               "Content-Type": "application/json", ...(opts.headers || {}) }
+  });
+  if (!res.ok) throw new Error("hub balas " + res.status);
+  return res.json();
+}
+
+function esc(s){ const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+function addMessage(m){
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  lastId = Math.max(lastId, m.id);
+  $("empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg";
+  const time = new Date(m.created_at * 1000).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"});
+  el.innerHTML =
+    `<div class="meta"><b>${esc(m.author)}</b> · ${time}</div>` +
+    (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
+    `<div class="body">${esc(m.body)}</div>` +
+    (m.attachment_id ? `<a class="att" href="#" data-att="${m.attachment_id}">Unduh lampiran #${m.attachment_id}</a>` : "") +
+    `<br><button class="reply-btn" type="button">Balas</button>`;
+  el.querySelector(".reply-btn").onclick = () => {
+    replyTo = m.id;
+    $("replyText").textContent = "Membalas " + m.author + ": " + m.body.slice(0, 60);
+    $("replyBar").classList.add("on");
+    $("input").focus();
+  };
+  const att = el.querySelector("[data-att]");
+  if (att) att.onclick = async e => {
+    e.preventDefault();
+    const res = await fetch(store.hub + "/attachments/" + m.attachment_id,
+      { headers: { "Authorization": "Bearer " + store.token } });
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lampiran-" + m.attachment_id;
+    a.click();
+  };
+  $("messages").appendChild(el);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+function addDecision(d){
+  const key = "decision-" + d.id;
+  if (document.getElementById(key)) return;
+  $("empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "decision";
+  el.id = key;
+  el.innerHTML = `<p><b>${esc(d.author)}</b> minta keputusan: ${esc(d.question)}</p>
+    <div class="opts">${d.options.map(o =>
+      `<button type="button" data-choice="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+  el.querySelectorAll("button").forEach(btn => {
+    btn.onclick = async () => {
+      try {
+        await api("/decisions/" + d.id + "/choose",
+          { method: "POST", body: JSON.stringify({ choice: btn.dataset.choice }) });
+        resolveDecision(d.id, btn.dataset.choice);
+      } catch (e) { alert("Keputusan sudah diambil atau hub tidak terjangkau."); }
+    };
+  });
+  $("messages").appendChild(el);
+  $("messages").scrollTop = $("messages").scrollHeight;
+  if (Notification && Notification.permission === "granted")
+    new Notification("Keputusan ditunggu", { body: d.question });
+}
+
+function resolveDecision(id, chosen){
+  const el = document.getElementById("decision-" + id);
+  if (!el) return;
+  el.querySelector(".opts").outerHTML =
+    `<div class="done">Dipilih: <b>${esc(chosen)}</b></div>`;
+}
+
+function handleEvent(ev){
+  if (ev.type === "message.created") addMessage(ev.message);
+  else if (ev.type === "decision.created") addDecision(ev);
+  else if (ev.type === "decision.resolved") resolveDecision(ev.id, ev.chosen);
+  else if (ev.type === "agent_status.changed") {
+    const s = $("status-" + ev.agent), b = $("badge-" + ev.agent);
+    if (s) s.textContent = ev.state + (ev.note ? ": " + ev.note : "");
+    if (b) b.classList.toggle("on", ev.state === "waiting_approve");
+    if (ev.state === "waiting_approve" && Notification && Notification.permission === "granted")
+      new Notification(ev.agent + " menunggu approve", { body: ev.note || "" });
+  }
+}
+
+function connect(){
+  const wsUrl = store.hub.replace(/^http/, "ws") +
+    "/ws?token=" + encodeURIComponent(store.token) + "&last_message_id=" + lastId;
+  const ws = new WebSocket(wsUrl);
+  ws.onopen = () => { $("conn").textContent = "terhubung"; $("conn").classList.add("on"); };
+  ws.onmessage = e => handleEvent(JSON.parse(e.data));
+  ws.onclose = () => {
+    $("conn").textContent = "putus, menyambung ulang";
+    $("conn").classList.remove("on");
+    setTimeout(connect, 2000);
+  };
+}
+
+async function send(attachmentId){
+  const body = $("input").value.trim();
+  if (!body && !attachmentId) return;
+  await api("/messages", { method: "POST", body: JSON.stringify({
+    body: body || "(lampiran)", author: "sofyan",
+    reply_to: replyTo, attachment_id: attachmentId || null }) });
+  $("input").value = "";
+  replyTo = null;
+  $("replyBar").classList.remove("on");
+}
+
+$("sendBtn").onclick = () => send().catch(() => alert("Gagal kirim, hub tidak terjangkau."));
+$("input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("sendBtn").click(); }
+});
+$("replyCancel").onclick = () => { replyTo = null; $("replyBar").classList.remove("on"); };
+$("attachBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async () => {
+  const file = $("fileInput").files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(store.hub + "/attachments", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + store.token },
+    body: form
+  });
+  if (!res.ok) { alert("Lampiran ditolak hub, status " + res.status); return; }
+  const up = await res.json();
+  await send(up.id);
+};
+
+$("pairBtn").onclick = async () => {
+  const hub = $("hubUrl").value.trim().replace(/\/$/, "");
+  const code = $("pairCode").value.trim();
+  try {
+    const res = await fetch(hub + "/pairing/redeem", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code })
+    });
+    if (!res.ok) throw new Error("kode pairing ditolak");
+    const data = await res.json();
+    store.set(hub, data.token);
+    start();
+  } catch (e) { $("pairErr").textContent = e.message; }
+};
+
+async function start(){
+  $("pairing").hidden = true;
+  $("app").hidden = false;
+  if (Notification && Notification.permission === "default") Notification.requestPermission();
+  try {
+    const data = await api("/messages?since_id=0&limit=100");
+    data.messages.forEach(addMessage);
+  } catch (e) { /* websocket akan sinkron ulang */ }
+  connect();
+}
+
+if (store.hub && store.token) start();
+else $("pairing").hidden = false;
+</script>
+</body>
+</html>

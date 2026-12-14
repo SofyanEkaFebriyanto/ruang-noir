@@ -1,0 +1,1 @@
+{"$schema":"https://schema.tauri.app/config/2","app":{"security":{"csp":null},"windows":[{"height":800,"title":"Ruang Noir","width":1280}]},"build":{"frontendDist":"../ui"},"bundle":{"active":true,"targets":["appimage","deb"]},"identifier":"id.sefy.ruangnoir","productName":"Ruang Noir","version":"0.1.0"}

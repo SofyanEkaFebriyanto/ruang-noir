@@ -1,0 +1,13 @@
+[Unit]
+Description=Ruang Noir Hub
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/ruang-noir-hub/ruang-noir-hub
+EnvironmentFile=/opt/ruang-noir-hub/hub.env
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
