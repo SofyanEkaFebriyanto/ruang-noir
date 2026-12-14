@@ -74,6 +74,18 @@
     padding:13px;font-weight:600;min-height:48px}
   .err{color:var(--gaet);font-size:13px;min-height:18px}
   .tabs{display:none}
+  /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=48 dari Rust),
+     lebar sama dengan panel: min(420px,45vw), full width di layar sempit. */
+  #panelBar{position:fixed;top:0;right:0;width:min(420px,45vw);height:48px;z-index:50;
+    display:flex;align-items:center;gap:6px;padding:0 10px;
+    background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+  #panelBar[hidden]{display:none}
+  #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto}
+  #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);
+    border-radius:8px;padding:6px 10px;min-height:36px;font-size:13px;white-space:nowrap}
+  #panelBar button.active{color:var(--text);border-color:var(--accent);font-weight:600}
+  #panelBar .act{color:var(--text)}
+  @media (max-width:700px){ #panelBar{width:100vw;border-left:0} }
   @media (max-width:860px){
     .layout{grid-template-columns:1fr}
     aside{display:none}
@@ -128,6 +140,12 @@
   <button id="pairBtn" type="button">Sambungkan</button>
 </div>
 
+<div id="panelBar" hidden role="toolbar" aria-label="Panel Muse">
+  <div class="switch" id="panelSwitch"></div>
+  <button class="act" id="panelReload" type="button" title="Muat ulang panel Muse">Reload</button>
+  <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim">✕ Tutup</button>
+</div>
+
 <nav class="tabs">
   <button data-tab-btn="tooling" type="button">Tooling</button>
   <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
@@ -154,14 +172,52 @@ function renderAgents(){
      <span class="badge" id="badge-${id}">approve</span></div>`).join("");
 }
 renderAgents();
+
+// Panel Muse: toolbar selalu di atas panel, jadi Tutup dan ganti agent
+// selalu bisa dijangkau. Cuma satu panel yang hidup, yang lain dihancurkan
+// di sisi Rust (login tetap tersimpan di profile masing-masing).
+let activePanel = null;
+const tauriInvoke = () =>
+  window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+
+function renderPanelSwitch(){
+  $("panelSwitch").innerHTML = AGENTS.map(([id,name]) =>
+    `<button type="button" data-switch="${id}" class="${id===activePanel?"active":""}"
+       title="Ganti ke akun Muse ${name}">${name}</button>`).join("");
+  $("panelSwitch").querySelectorAll("[data-switch]").forEach(btn => {
+    btn.onclick = () => openPanel(btn.dataset.switch);
+  });
+}
+
+async function openPanel(agent){
+  const invoke = tauriInvoke();
+  if (!invoke) { alert("Panel Muse hanya di app, bukan browser."); return; }
+  try {
+    await invoke("open_panel", { agent });
+    activePanel = agent;
+    renderPanelSwitch();
+    $("panelBar").hidden = false;
+  } catch (e) { alert("Panel gagal dibuka: " + e); }
+}
+
+$("panelClose").onclick = async () => {
+  const invoke = tauriInvoke();
+  try { if (invoke) await invoke("close_panels"); } catch (e) { /* panel sudah mati */ }
+  activePanel = null;
+  $("panelBar").hidden = true;
+};
+$("panelReload").onclick = async () => {
+  const invoke = tauriInvoke();
+  if (!invoke || !activePanel) return;
+  try { await invoke("reload_panel", { agent: activePanel }); }
+  catch (e) { alert("Panel gagal dimuat ulang: " + e); }
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && activePanel) $("panelClose").click();
+});
 document.querySelectorAll("[data-agent]").forEach(el => {
   el.style.cursor = "pointer";
-  el.onclick = async () => {
-    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
-    if (!invoke) { alert("Panel Muse hanya di app, bukan browser."); return; }
-    try { await invoke("open_panel", { agent: el.dataset.agent }); }
-    catch (e) { alert("Panel gagal dibuka: " + e); }
-  };
+  el.onclick = () => openPanel(el.dataset.agent);
 });
 
 document.querySelectorAll("[data-tab-btn]").forEach(btn => {
@@ -274,7 +330,7 @@ function connect(){
   ws.onclose = () => {
     if(!window._pollOk) $("conn").textContent = "putus, menyambung ulang";
     $("conn").classList.remove("on");
-    setTimeout(connect, 2000);
+    setTimeout(connect, 5000);
   };
 }
 
@@ -334,7 +390,9 @@ async function start(){
     data.messages.forEach(addMessage);
   } catch (e) { /* websocket akan sinkron ulang */ }
   connect();
-setInterval(async()=>{ try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); window._pollOk=true; $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },3000);
+// Polling cadangan 10 detik (websocket jalur utama), berhenti saat jendela
+// tidak terlihat biar tidak nambah beban di laptop kecil.
+setInterval(async()=>{ if(document.hidden) return; try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); window._pollOk=true; $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },10000);
 }
 
 if (store.hub && store.token) start();
