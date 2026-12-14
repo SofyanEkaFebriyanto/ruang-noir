@@ -263,7 +263,7 @@ function connect(){
   ws.onmessage = e => handleEvent(JSON.parse(e.data));
   ws.onerror = () => { try{ws.close()}catch(e){} };
   ws.onclose = () => {
-    $("conn").textContent = "putus, menyambung ulang";
+    if(!window._pollOk) $("conn").textContent = "putus, menyambung ulang";
     $("conn").classList.remove("on");
     setTimeout(connect, 2000);
   };
@@ -325,7 +325,7 @@ async function start(){
     data.messages.forEach(addMessage);
   } catch (e) { /* websocket akan sinkron ulang */ }
   connect();
-setInterval(async()=>{ try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },3000);
+setInterval(async()=>{ try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); window._pollOk=true; $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },3000);
 }
 
 if (store.hub && store.token) start();
