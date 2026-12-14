@@ -131,6 +131,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/attachments", post(upload_attachment))
         .route("/attachments/{id}", get(download_attachment))
         .route("/ws", get(ws_handler))
+        .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state))
 }
 

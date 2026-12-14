@@ -1086,6 +1086,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-tungstenite 0.26.2",
+ "tower-http",
 ]
 
 [[package]]
