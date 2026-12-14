@@ -1,0 +1,529 @@
+use axum::{
+    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Multipart, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::broadcast;
+
+#[derive(Clone)]
+pub struct Config {
+    pub db_path: PathBuf,
+    pub attachments_dir: PathBuf,
+    pub admin_token: String,
+    pub max_attachment_bytes: usize,
+}
+
+#[derive(Clone)]
+struct AppState {
+    db: Arc<Mutex<Connection>>,
+    cfg: Config,
+    events: broadcast::Sender<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ChatMessage {
+    pub id: i64,
+    pub room: String,
+    pub author: String,
+    pub body: String,
+    pub reply_to: Option<i64>,
+    pub attachment_id: Option<i64>,
+    pub created_at: i64,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+fn hash_token(token: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(token.as_bytes());
+    format!("{:x}", h.finalize())
+}
+
+fn random_token() -> String {
+    let mut rng = rand::thread_rng();
+    (0..48).map(|_| format!("{:x}", rng.gen_range(0..16))).collect()
+}
+
+fn init_db(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS messages(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            room TEXT NOT NULL DEFAULT 'tim',
+            author TEXT NOT NULL,
+            body TEXT NOT NULL,
+            reply_to INTEGER,
+            attachment_id INTEGER,
+            created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS decisions(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            question TEXT NOT NULL,
+            options TEXT NOT NULL,
+            author TEXT NOT NULL,
+            chosen TEXT,
+            chosen_by TEXT,
+            chosen_at INTEGER,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS agent_status(
+            agent TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            note TEXT,
+            updated_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS offsets(
+            agent TEXT PRIMARY KEY,
+            last_message_id INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS clients(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            token_hash TEXT NOT NULL,
+            last_seen INTEGER);
+         CREATE TABLE IF NOT EXISTS pairing_codes(
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS attachments(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            created_at INTEGER NOT NULL);",
+    )
+}
+
+pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(&cfg.attachments_dir)?;
+    if let Some(parent) = cfg.db_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open(&cfg.db_path)?;
+    init_db(&conn)?;
+    let (events, _) = broadcast::channel(256);
+    let state = AppState { db: Arc::new(Mutex::new(conn)), cfg, events };
+    Ok(Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/messages", post(post_message).get(list_messages))
+        .route("/decisions", post(post_decision))
+        .route("/decisions/{id}/choose", post(choose_decision))
+        .route("/agent/poll", get(agent_poll))
+        .route("/agent/status", post(agent_status))
+        .route("/pairing/codes", post(pairing_code))
+        .route("/pairing/redeem", post(pairing_redeem))
+        .route("/attachments", post(upload_attachment))
+        .route("/attachments/{id}", get(download_attachment))
+        .route("/ws", get(ws_handler))
+        .with_state(state))
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(|s| s.to_string())
+}
+
+fn auth_client(state: &AppState, headers: &HeaderMap) -> Result<String, StatusCode> {
+    let token = bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    if token == state.cfg.admin_token {
+        return Ok("admin".into());
+    }
+    let db = state.db.lock().unwrap();
+    let name: Result<String, _> = db.query_row(
+        "SELECT name FROM clients WHERE token_hash = ?1",
+        params![hash_token(&token)],
+        |r| r.get(0),
+    );
+    name.map_err(|_| StatusCode::UNAUTHORIZED)
+}
+
+fn emit(state: &AppState, value: serde_json::Value) {
+    let _ = state.events.send(value.to_string());
+}
+
+fn row_message(row: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
+    Ok(ChatMessage {
+        id: row.get(0)?,
+        room: row.get(1)?,
+        author: row.get(2)?,
+        body: row.get(3)?,
+        reply_to: row.get(4)?,
+        attachment_id: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+fn fetch_messages(db: &Connection, since_id: i64, limit: i64) -> Vec<ChatMessage> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id, room, author, body, reply_to, attachment_id, created_at
+             FROM messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+        )
+        .unwrap();
+    let rows = stmt.query_map(params![since_id, limit], row_message).unwrap();
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+#[derive(Deserialize)]
+struct PostMessage {
+    body: String,
+    author: String,
+    reply_to: Option<i64>,
+    attachment_id: Option<i64>,
+}
+
+async fn post_message(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<PostMessage>,
+) -> Result<Json<ChatMessage>, StatusCode> {
+    auth_client(&state, &headers)?;
+    let msg = {
+        let db = state.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO messages(room, author, body, reply_to, attachment_id, created_at)
+             VALUES('tim', ?1, ?2, ?3, ?4, ?5)",
+            params![input.author, input.body, input.reply_to, input.attachment_id, now()],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id = db.last_insert_rowid();
+        fetch_messages(&db, id - 1, 1).into_iter().next().unwrap()
+    };
+    emit(&state, serde_json::json!({"type": "message.created", "message": msg}));
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    since_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+async fn list_messages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    auth_client(&state, &headers)?;
+    let db = state.db.lock().unwrap();
+    let messages = fetch_messages(&db, q.since_id.unwrap_or(0), q.limit.unwrap_or(100));
+    Ok(Json(serde_json::json!({"messages": messages})))
+}
+
+#[derive(Deserialize)]
+struct PostDecision {
+    question: String,
+    options: Vec<String>,
+    author: String,
+}
+
+async fn post_decision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<PostDecision>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    auth_client(&state, &headers)?;
+    let id = {
+        let db = state.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO decisions(question, options, author, created_at) VALUES(?1, ?2, ?3, ?4)",
+            params![input.question, serde_json::to_string(&input.options).unwrap(), input.author, now()],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        db.last_insert_rowid()
+    };
+    let value = serde_json::json!({
+        "type": "decision.created", "id": id, "question": input.question,
+        "options": input.options, "author": input.author, "status": "open"
+    });
+    emit(&state, value.clone());
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct Choose {
+    choice: String,
+}
+
+async fn choose_decision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(input): Json<Choose>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let client = auth_client(&state, &headers)?;
+    {
+        let db = state.db.lock().unwrap();
+        let changed = db
+            .execute(
+                "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
+                 WHERE id = ?4 AND status = 'open'",
+                params![input.choice, client, now(), id],
+            )
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if changed == 0 {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+    let value = serde_json::json!({
+        "type": "decision.resolved", "id": id, "chosen": input.choice, "chosen_by": client
+    });
+    emit(&state, value.clone());
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct PollQuery {
+    agent: String,
+}
+
+async fn agent_poll(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PollQuery>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    auth_client(&state, &headers)?;
+    let db = state.db.lock().unwrap();
+    let since: i64 = db
+        .query_row(
+            "SELECT last_message_id FROM offsets WHERE agent = ?1",
+            params![q.agent],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let messages = fetch_messages(&db, since, 100);
+    if let Some(last) = messages.last() {
+        db.execute(
+            "INSERT INTO offsets(agent, last_message_id) VALUES(?1, ?2)
+             ON CONFLICT(agent) DO UPDATE SET last_message_id = ?2",
+            params![q.agent, last.id],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let mut stmt = db
+        .prepare("SELECT id, question, options, author, chosen, status FROM decisions ORDER BY id DESC LIMIT 20")
+        .unwrap();
+    let decisions: Vec<serde_json::Value> = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "question": row.get::<_, String>(1)?,
+                "options": serde_json::from_str::<serde_json::Value>(&row.get::<_, String>(2)?).unwrap_or_default(),
+                "author": row.get::<_, String>(3)?,
+                "chosen": row.get::<_, Option<String>>(4)?,
+                "status": row.get::<_, String>(5)?,
+            }))
+        })
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(Json(serde_json::json!({"messages": messages, "decisions": decisions})))
+}
+
+#[derive(Deserialize)]
+struct AgentStatus {
+    agent: String,
+    state: String,
+    note: Option<String>,
+}
+
+async fn agent_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<AgentStatus>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    auth_client(&state, &headers)?;
+    {
+        let db = state.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO agent_status(agent, state, note, updated_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(agent) DO UPDATE SET state = ?2, note = ?3, updated_at = ?4",
+            params![input.agent, input.state, input.note, now()],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let value = serde_json::json!({
+        "type": "agent_status.changed", "agent": input.agent,
+        "state": input.state, "note": input.note
+    });
+    emit(&state, value.clone());
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct PairingCodeReq {
+    name: String,
+}
+
+async fn pairing_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<PairingCodeReq>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let token = bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    if token != state.cfg.admin_token {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let code = random_token()[..12].to_string();
+    let db = state.db.lock().unwrap();
+    db.execute(
+        "INSERT INTO pairing_codes(code, name, expires_at) VALUES(?1, ?2, ?3)",
+        params![code, input.name, now() + 300],
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({"code": code, "expires_in": 300})))
+}
+
+#[derive(Deserialize)]
+struct RedeemReq {
+    code: String,
+}
+
+async fn pairing_redeem(
+    State(state): State<AppState>,
+    Json(input): Json<RedeemReq>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let db = state.db.lock().unwrap();
+    let name: String = db
+        .query_row(
+            "SELECT name FROM pairing_codes WHERE code = ?1 AND used = 0 AND expires_at > ?2",
+            params![input.code, now()],
+            |r| r.get(0),
+        )
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    db.execute("UPDATE pairing_codes SET used = 1 WHERE code = ?1", params![input.code])
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let token = random_token();
+    db.execute(
+        "INSERT INTO clients(name, token_hash, last_seen) VALUES(?1, ?2, ?3)",
+        params![name, hash_token(&token), now()],
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({"token": token, "name": name})))
+}
+
+async fn upload_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    auth_client(&state, &headers)?;
+    while let Some(field) = multipart.next_field().await.map_err(|_| StatusCode::BAD_REQUEST)? {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let raw_name = field.file_name().unwrap_or("file").to_string();
+        let filename = raw_name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("file")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect::<String>();
+        let filename = if filename.is_empty() { "file".to_string() } else { filename };
+        let data = field.bytes().await.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if data.len() > state.cfg.max_attachment_bytes {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let stored_name = format!("{}-{}", random_token()[..16].to_string(), filename);
+        std::fs::write(state.cfg.attachments_dir.join(&stored_name), &data)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let db = state.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO attachments(filename, stored_name, size, created_at) VALUES(?1, ?2, ?3, ?4)",
+            params![filename, stored_name, data.len() as i64, now()],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id = db.last_insert_rowid();
+        return Ok(Json(serde_json::json!({"id": id, "filename": filename, "size": data.len()})));
+    }
+    Err(StatusCode::BAD_REQUEST)
+}
+
+async fn download_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response, StatusCode> {
+    auth_client(&state, &headers)?;
+    let stored_name: String = {
+        let db = state.db.lock().unwrap();
+        db.query_row("SELECT stored_name FROM attachments WHERE id = ?1", params![id], |r| r.get(0))
+            .map_err(|_| StatusCode::NOT_FOUND)?
+    };
+    let data = std::fs::read(state.cfg.attachments_dir.join(stored_name))
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response())
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    token: String,
+    last_message_id: Option<i64>,
+}
+
+async fn ws_handler(
+    State(state): State<AppState>,
+    Query(q): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<Response, StatusCode> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", q.token).parse().unwrap(),
+    );
+    auth_client(&state, &headers)?;
+    let since = q.last_message_id.unwrap_or(0);
+    Ok(ws.on_upgrade(move |socket| ws_session(socket, state, since)))
+}
+
+async fn ws_session(socket: WebSocket, state: AppState, since: i64) {
+    let (mut sender, mut receiver) = socket.split();
+    let missed = {
+        let db = state.db.lock().unwrap();
+        fetch_messages(&db, since, 500)
+    };
+    for msg in missed {
+        let text = serde_json::json!({"type": "message.created", "message": msg}).to_string();
+        if sender.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+    }
+    let mut rx = state.events.subscribe();
+    loop {
+        tokio::select! {
+            event = rx.recv() => {
+                match event {
+                    Ok(text) => {
+                        if sender.send(Message::Text(text.into())).await.is_err() { break; }
+                    }
+                    Err(_) => break,
+                }
+            }
+            incoming = receiver.next() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+        }
+    }
+}
