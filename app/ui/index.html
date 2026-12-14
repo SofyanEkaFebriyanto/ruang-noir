@@ -149,11 +149,20 @@ let lastId = 0, replyTo = null, seen = new Set();
 
 function renderAgents(){
   $("agents").innerHTML = AGENTS.map(([id,name,role]) =>
-    `<div class="agent"><span class="dot" style="background:var(--${id})"></span>
+    `<div class="agent" data-agent="${id}" title="Buka panel Muse ${name}"><span class="dot" style="background:var(--${id})"></span>
      <div><b>${name}</b><span id="status-${id}">${role}</span></div>
      <span class="badge" id="badge-${id}">approve</span></div>`).join("");
 }
 renderAgents();
+document.querySelectorAll("[data-agent]").forEach(el => {
+  el.style.cursor = "pointer";
+  el.onclick = async () => {
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (!invoke) { alert("Panel Muse hanya di app, bukan browser."); return; }
+    try { await invoke("open_panel", { agent: el.dataset.agent }); }
+    catch (e) { alert("Panel gagal dibuka: " + e); }
+  };
+});
 
 document.querySelectorAll("[data-tab-btn]").forEach(btn => {
   btn.onclick = () => {
