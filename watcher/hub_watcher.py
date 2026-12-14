@@ -22,6 +22,7 @@ def call(cfg, method, path, body=None):
         headers={
             "Authorization": "Bearer " + cfg["token"],
             "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) RuangNoirWatcher/1.0",
         },
     )
     with urllib.request.urlopen(req, timeout=20) as res:
