@@ -805,3 +805,88 @@ pub fn list_audit(
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PollMode {
+    Peek,
+    Consume,
+}
+
+pub fn agent_poll(
+    conn: &mut Connection,
+    agent_id: &str,
+    mode: PollMode,
+) -> Result<serde_json::Value, CoreError> {
+    let messages = match mode {
+        PollMode::Peek => peek_new_messages_for_agent(conn, agent_id)?,
+        PollMode::Consume => consume_new_messages_for_agent(conn, agent_id)?,
+    };
+    let pending_tasks = list_tasks(conn, Some("baru"), Some(agent_id))?;
+    let mut stmt = conn.prepare(
+        "SELECT id, question, options, author, chosen, status, task_id
+         FROM decisions ORDER BY id DESC LIMIT 20",
+    )?;
+    let decisions: Vec<serde_json::Value> = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "question": row.get::<_, String>(1)?,
+                "options": serde_json::from_str::<serde_json::Value>(&row.get::<_, String>(2)?).unwrap_or_default(),
+                "author": row.get::<_, String>(3)?,
+                "chosen": row.get::<_, Option<String>>(4)?,
+                "status": row.get::<_, String>(5)?,
+                "task_id": row.get::<_, Option<i64>>(6)?,
+            }))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    let mut t_stmt = conn.prepare(
+        "SELECT id, code, title, detail, created_by, assignee, scope, status,
+                deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
+         FROM tasks
+         WHERE (assignee = ?1 OR created_by = ?1)
+           AND status IN ('selesai', 'ditolak')
+         ORDER BY updated_at DESC LIMIT 20",
+    )?;
+    let resolved_tasks: Vec<TaskRecord> = t_stmt
+        .query_map(params![agent_id], row_task)?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok(serde_json::json!({
+        "messages": messages,
+        "pending_tasks": pending_tasks,
+        "decisions": decisions,
+        "resolved_tasks": resolved_tasks,
+    }))
+}
+
+pub fn set_agent_status(
+    conn: &mut Connection,
+    agent_id: &str,
+    state_str: &str,
+    note: Option<&str>,
+) -> Result<serde_json::Value, CoreError> {
+    with_immediate_tx(conn, |tx| {
+        tx.execute(
+            "INSERT INTO agent_status(agent, state, note, updated_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(agent) DO UPDATE SET state = ?2, note = ?3, updated_at = ?4",
+            params![agent_id, state_str, note, now()],
+        )?;
+        write_audit(
+            tx,
+            agent_id,
+            "agent.status",
+            "agent",
+            agent_id,
+            serde_json::json!({"state": state_str, "note": note}),
+        )?;
+        Ok(serde_json::json!({
+            "type": "agent_status.changed",
+            "agent": agent_id,
+            "state": state_str,
+            "note": note,
+        }))
+    })
+}
