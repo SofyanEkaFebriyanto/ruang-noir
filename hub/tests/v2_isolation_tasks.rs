@@ -155,3 +155,180 @@ async fn agent_token_rotation_and_deactivation_isolated() {
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+#[tokio::test]
+async fn routing_coordinator_multi_mention_and_isolation() {
+    let (base, _dir) = spawn().await;
+    let c = reqwest::Client::new();
+    let t_noir = issue_agent_token(&base, "noir").await;
+    let t_rakit = issue_agent_token(&base, "rakit").await;
+    let t_rancang = issue_agent_token(&base, "rancang").await;
+    let t_kulik = issue_agent_token(&base, "kulik").await;
+
+    // 1. Pesan tanpa mention jatuh ke noir saja
+    let m1: Value = c
+        .post(format!("{base}/messages"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"body": "tolong cek laporan harian", "author": "sofyan"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(m1["recipients"], json!(["noir"]));
+
+    // 2. Multi-mention @rakit @rancang masuk ke keduanya, bukan ke kulik/noir
+    let m2: Value = c
+        .post(format!("{base}/messages"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"body": "kolab @rakit dan @rancang bikin panel", "author": "sofyan"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(m2["recipients"], json!(["rakit", "rancang"]));
+
+    // 3. @semua masuk ke seluruh agent aktif
+    let m3: Value = c
+        .post(format!("{base}/messages"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"body": "info buat @semua tim"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(m3["recipients"], json!(["semua"]));
+
+    // Email sofyan@contoh.id tidak dianggap mention @contoh
+    c.post(format!("{base}/messages"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"body": "kirim ke sofyan@contoh.id"}))
+        .send()
+        .await
+        .unwrap();
+
+    // Verifikasi inbox tiap agent lewat /agent/poll?mode=consume
+    let p_kulik: Value = c
+        .get(format!("{base}/agent/poll?mode=consume"))
+        .bearer_auth(&t_kulik)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(p_kulik["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(p_kulik["messages"][0]["body"], "info buat @semua tim");
+
+    let p_rakit: Value = c
+        .get(format!("{base}/agent/poll?mode=consume"))
+        .bearer_auth(&t_rakit)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(p_rakit["messages"].as_array().unwrap().len(), 2);
+
+    let p_rancang: Value = c
+        .get(format!("{base}/agent/poll?mode=consume"))
+        .bearer_auth(&t_rancang)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(p_rancang["messages"].as_array().unwrap().len(), 2);
+
+    let p_noir: Value = c
+        .get(format!("{base}/agent/poll?mode=consume"))
+        .bearer_auth(&t_noir)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(p_noir["messages"].as_array().unwrap().len(), 3); // m1, m3, email fallback
+}
+
+#[tokio::test]
+async fn agent_token_blocked_from_global_room_ws_impersonation_and_foreign_attachments() {
+    let (base, _dir) = spawn().await;
+    let c = reqwest::Client::new();
+    let t_rakit = issue_agent_token(&base, "rakit").await;
+    let t_kulik = issue_agent_token(&base, "kulik").await;
+
+    // Agent dilarang akses GET /messages dan /ws
+    let r = c.get(format!("{base}/messages")).bearer_auth(&t_rakit).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+    let ws_url = format!("{}/ws?token={}&last_message_id=0", base.replace("http", "ws"), t_rakit);
+    let ws_err = tokio_tungstenite::connect_async(&ws_url).await.unwrap_err();
+    assert!(ws_err.to_string().contains("403"));
+
+    // Agent tidak bisa memalsukan author di POST /messages
+    let m: Value = c
+        .post(format!("{base}/messages"))
+        .bearer_auth(&t_rakit)
+        .json(&json!({"body": "balasan", "author": "sofyan"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(m["author"], "rakit");
+
+    // Lampiran untuk rakit tidak boleh diunduh kulik
+    let form = reqwest::multipart::Form::new()
+        .part("file", reqwest::multipart::Part::bytes(b"rahasia".to_vec()).file_name("spec.txt"));
+    let up: Value = c
+        .post(format!("{base}/attachments"))
+        .bearer_auth("admin-secret")
+        .multipart(form)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let aid = up["id"].as_i64().unwrap();
+    c.post(format!("{base}/messages"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"body": "@rakit cek file", "attachment_id": aid}))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        c.get(format!("{base}/attachments/{aid}")).bearer_auth(&t_rakit).send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        c.get(format!("{base}/attachments/{aid}")).bearer_auth(&t_kulik).send().await.unwrap().status(),
+        403
+    );
+
+    // Agent tidak boleh polling dengan ?agent= milik orang lain atau ubah status orang lain
+    assert_eq!(
+        c.get(format!("{base}/agent/poll?agent=noir")).bearer_auth(&t_rakit).send().await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        c.post(format!("{base}/agent/status"))
+            .bearer_auth(&t_rakit)
+            .json(&json!({"agent": "noir", "state": "working"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+}

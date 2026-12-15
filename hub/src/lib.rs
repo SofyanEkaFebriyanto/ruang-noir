@@ -7,7 +7,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -15,7 +15,9 @@ use std::{
 use tokio::sync::broadcast;
 
 pub mod auth;
+pub mod core;
 pub mod db;
+pub mod routing;
 
 #[derive(Clone)]
 pub struct Config {
@@ -30,24 +32,6 @@ struct AppState {
     db: Arc<Mutex<Connection>>,
     cfg: Config,
     events: broadcast::Sender<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct ChatMessage {
-    pub id: i64,
-    pub room: String,
-    pub author: String,
-    pub body: String,
-    pub reply_to: Option<i64>,
-    pub attachment_id: Option<i64>,
-    pub created_at: i64,
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
 }
 
 pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
@@ -77,12 +61,32 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .with_state(state))
 }
 
-// Spike 1 compat (Task 1): map Caller to String until Task 2 splits handlers.
-fn auth_client(state: &AppState, headers: &HeaderMap) -> Result<String, StatusCode> {
+fn status_to_core(status: StatusCode) -> core::CoreError {
+    match status {
+        StatusCode::UNAUTHORIZED => core::CoreError::Unauthorized,
+        StatusCode::FORBIDDEN => core::CoreError::Forbidden("forbidden".into()),
+        StatusCode::NOT_FOUND => core::CoreError::NotFound("tidak ditemukan".into()),
+        StatusCode::CONFLICT => core::CoreError::Conflict("konflik".into()),
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            core::CoreError::PayloadTooLarge("payload terlalu besar".into())
+        }
+        StatusCode::BAD_REQUEST => core::CoreError::BadRequest("bad request".into()),
+        _ => core::CoreError::Internal(status.to_string()),
+    }
+}
+
+fn authenticate_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<auth::Caller, core::CoreError> {
     let db = state.db.lock().unwrap();
-    match auth::authenticate(&db, &state.cfg.admin_token, headers)? {
-        auth::Caller::Owner { actor, .. } => Ok(actor),
-        auth::Caller::Agent { agent_id } => Ok(agent_id),
+    auth::authenticate(&db, &state.cfg.admin_token, headers).map_err(status_to_core)
+}
+
+fn caller_identity(caller: &auth::Caller) -> String {
+    match caller {
+        auth::Caller::Owner { actor, .. } => actor.clone(),
+        auth::Caller::Agent { agent_id } => agent_id.clone(),
     }
 }
 
@@ -93,33 +97,7 @@ async fn list_admin_agents(
     let db = state.db.lock().unwrap();
     let caller = auth::authenticate(&db, &state.cfg.admin_token, &headers)?;
     auth::require_admin(&caller)?;
-    let agents = {
-        let mut stmt = db
-            .prepare(
-                "SELECT agent_id, display_name, role, color, agent_type, scopes, task_prefix, poll_interval_minutes, is_active
-                 FROM agents ORDER BY agent_id ASC",
-            )
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let rows = stmt
-            .query_map([], |row| {
-                let scopes_raw: String = row.get(5)?;
-                let scopes: serde_json::Value =
-                    serde_json::from_str(&scopes_raw).unwrap_or_default();
-                Ok(serde_json::json!({
-                    "agent_id": row.get::<_, String>(0)?,
-                    "display_name": row.get::<_, String>(1)?,
-                    "role": row.get::<_, String>(2)?,
-                    "color": row.get::<_, String>(3)?,
-                    "agent_type": row.get::<_, String>(4)?,
-                    "scopes": scopes,
-                    "task_prefix": row.get::<_, String>(6)?,
-                    "poll_interval_minutes": row.get::<_, i64>(7)?,
-                    "is_active": row.get::<_, i64>(8)? == 1,
-                }))
-            })
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        rows.filter_map(|r| r.ok()).collect::<Vec<serde_json::Value>>()
-    };
+    let agents = core::list_agents_public(&db, true).map_err(|e| e.status_code())?;
     Ok(Json(serde_json::json!({"agents": agents})))
 }
 
@@ -143,12 +121,8 @@ async fn rotate_agent_token_handler(
     if changed == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
-    db.execute(
-        "INSERT INTO audit_log(actor_id, action, target_type, target_id, detail, created_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![actor, "agent.token_rotated", "agent", agent_id, "{}", now()],
-    )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    core::write_audit(&db, &actor, "agent.token_rotated", "agent", &agent_id, serde_json::json!({}))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"agent_id": agent_id, "token": token})))
 }
 
@@ -177,17 +151,13 @@ async fn set_agent_active_handler(
     if changed == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
-    db.execute(
-        "INSERT INTO audit_log(actor_id, action, target_type, target_id, detail, created_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            actor,
-            "agent.active_changed",
-            "agent",
-            agent_id,
-            serde_json::json!({"is_active": input.is_active}).to_string(),
-            now()
-        ],
+    core::write_audit(
+        &db,
+        &actor,
+        "agent.active_changed",
+        "agent",
+        &agent_id,
+        serde_json::json!({"is_active": input.is_active}),
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"agent_id": agent_id, "is_active": input.is_active})))
@@ -197,33 +167,11 @@ fn emit(state: &AppState, value: serde_json::Value) {
     let _ = state.events.send(value.to_string());
 }
 
-fn row_message(row: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
-    Ok(ChatMessage {
-        id: row.get(0)?,
-        room: row.get(1)?,
-        author: row.get(2)?,
-        body: row.get(3)?,
-        reply_to: row.get(4)?,
-        attachment_id: row.get(5)?,
-        created_at: row.get(6)?,
-    })
-}
-
-fn fetch_messages(db: &Connection, since_id: i64, limit: i64) -> Vec<ChatMessage> {
-    let mut stmt = db
-        .prepare(
-            "SELECT id, room, author, body, reply_to, attachment_id, created_at
-             FROM messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
-        )
-        .unwrap();
-    let rows = stmt.query_map(params![since_id, limit], row_message).unwrap();
-    rows.filter_map(|r| r.ok()).collect()
-}
-
 #[derive(Deserialize)]
 struct PostMessage {
     body: String,
-    author: String,
+    // Diabaikan: author selalu diturunkan dari Caller terautentikasi.
+    author: Option<String>,
     reply_to: Option<i64>,
     attachment_id: Option<i64>,
 }
@@ -232,18 +180,12 @@ async fn post_message(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(input): Json<PostMessage>,
-) -> Result<Json<ChatMessage>, StatusCode> {
-    auth_client(&state, &headers)?;
+) -> Result<Json<core::ChatMessage>, core::CoreError> {
+    let _ = &input.author;
+    let caller = authenticate_caller(&state, &headers)?;
     let msg = {
-        let db = state.db.lock().unwrap();
-        db.execute(
-            "INSERT INTO messages(room, author, body, reply_to, attachment_id, created_at)
-             VALUES('tim', ?1, ?2, ?3, ?4, ?5)",
-            params![input.author, input.body, input.reply_to, input.attachment_id, now()],
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let id = db.last_insert_rowid();
-        fetch_messages(&db, id - 1, 1).into_iter().next().unwrap()
+        let mut db = state.db.lock().unwrap();
+        core::post_message(&mut db, &caller, &input.body, input.reply_to, input.attachment_id)?
     };
     emit(&state, serde_json::json!({"type": "message.created", "message": msg}));
     Ok(Json(msg))
@@ -259,10 +201,12 @@ async fn list_messages(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    auth_client(&state, &headers)?;
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    auth::require_owner(&caller).map_err(status_to_core)?;
     let db = state.db.lock().unwrap();
-    let messages = fetch_messages(&db, q.since_id.unwrap_or(0), q.limit.unwrap_or(100));
+    let messages =
+        core::list_messages_for_owner(&db, q.since_id.unwrap_or(0), q.limit.unwrap_or(100))?;
     Ok(Json(serde_json::json!({"messages": messages})))
 }
 
@@ -270,27 +214,29 @@ async fn list_messages(
 struct PostDecision {
     question: String,
     options: Vec<String>,
-    author: String,
+    // Diabaikan: author selalu diturunkan dari Caller terautentikasi.
+    author: Option<String>,
 }
 
 async fn post_decision(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(input): Json<PostDecision>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    auth_client(&state, &headers)?;
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let _ = &input.author;
+    let caller = authenticate_caller(&state, &headers)?;
+    let author = caller_identity(&caller);
     let id = {
         let db = state.db.lock().unwrap();
         db.execute(
             "INSERT INTO decisions(question, options, author, created_at) VALUES(?1, ?2, ?3, ?4)",
-            params![input.question, serde_json::to_string(&input.options).unwrap(), input.author, now()],
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            params![input.question, serde_json::to_string(&input.options).unwrap_or_else(|_| "[]".into()), author, core::now()],
+        )?;
         db.last_insert_rowid()
     };
     let value = serde_json::json!({
         "type": "decision.created", "id": id, "question": input.question,
-        "options": input.options, "author": input.author, "status": "open"
+        "options": input.options, "author": author, "status": "open"
     });
     emit(&state, value.clone());
     Ok(Json(value))
@@ -306,19 +252,18 @@ async fn choose_decision(
     headers: HeaderMap,
     Path(id): Path<i64>,
     Json(input): Json<Choose>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let client = auth_client(&state, &headers)?;
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let client = caller_identity(&caller);
     {
         let db = state.db.lock().unwrap();
-        let changed = db
-            .execute(
-                "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
-                 WHERE id = ?4 AND status = 'open'",
-                params![input.choice, client, now(), id],
-            )
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let changed = db.execute(
+            "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
+             WHERE id = ?4 AND status = 'open'",
+            params![input.choice, client, core::now(), id],
+        )?;
         if changed == 0 {
-            return Err(StatusCode::CONFLICT);
+            return Err(core::CoreError::Conflict("keputusan sudah dipilih".into()));
         }
     }
     let value = serde_json::json!({
@@ -331,41 +276,45 @@ async fn choose_decision(
 #[derive(Deserialize)]
 struct PollQuery {
     agent: Option<String>,
+    mode: Option<String>,
 }
 
 async fn agent_poll(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<PollQuery>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    // Task 1 compat: default to caller identity when ?agent= omitted (Task 2 derives from Caller).
-    let caller_id = auth_client(&state, &headers)?;
-    let agent = match q.agent {
-        Some(a) => a,
-        None => caller_id,
-    };
-    let db = state.db.lock().unwrap();
-    let since: i64 = db
-        .query_row(
-            "SELECT last_message_id FROM offsets WHERE agent = ?1",
-            params![agent],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    let messages = fetch_messages(&db, since, 100);
-    if let Some(last) = messages.last() {
-        db.execute(
-            "INSERT INTO offsets(agent, last_message_id) VALUES(?1, ?2)
-             ON CONFLICT(agent) DO UPDATE SET last_message_id = ?2",
-            params![agent, last.id],
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let me = auth::require_agent(&caller)
+        .map_err(status_to_core)?
+        .to_string();
+    if let Some(agent) = &q.agent {
+        if *agent != me {
+            return Err(core::CoreError::Forbidden(
+                "tidak boleh polling atas nama agent lain".into(),
+            ));
+        }
     }
-    let mut stmt = db
-        .prepare("SELECT id, question, options, author, chosen, status FROM decisions ORDER BY id DESC LIMIT 20")
-        .unwrap();
-    let decisions: Vec<serde_json::Value> = stmt
-        .query_map([], |row| {
+    let peek = match q.mode.as_deref() {
+        Some("peek") => true,
+        Some("consume") | None => false,
+        Some(other) => {
+            return Err(core::CoreError::BadRequest(format!(
+                "mode tidak dikenal: {other}"
+            )));
+        }
+    };
+    let mut db = state.db.lock().unwrap();
+    let messages = if peek {
+        core::peek_new_messages_for_agent(&db, &me)?
+    } else {
+        core::consume_new_messages_for_agent(&mut db, &me)?
+    };
+    let decisions: Vec<serde_json::Value> = {
+        let mut stmt = db.prepare(
+            "SELECT id, question, options, author, chosen, status FROM decisions ORDER BY id DESC LIMIT 20",
+        )?;
+        let rows = stmt.query_map([], |row| {
             Ok(serde_json::json!({
                 "id": row.get::<_, i64>(0)?,
                 "question": row.get::<_, String>(1)?,
@@ -374,16 +323,48 @@ async fn agent_poll(
                 "chosen": row.get::<_, Option<String>>(4)?,
                 "status": row.get::<_, String>(5)?,
             }))
-        })
-        .unwrap()
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(Json(serde_json::json!({"messages": messages, "decisions": decisions})))
+        })?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    // Tugas 'baru' milik agent ini. Mesin tugas lengkap (Task 3) mengganti
+    // query langsung ini dengan core::list_tasks.
+    let pending_tasks: Vec<serde_json::Value> = {
+        let mut stmt = db.prepare(
+            "SELECT id, code, title, detail, created_by, assignee, scope, status, deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
+             FROM tasks WHERE assignee = ?1 AND status = 'baru' ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![me], |row| {
+            let history_raw: String = row.get(11)?;
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "code": row.get::<_, String>(1)?,
+                "title": row.get::<_, String>(2)?,
+                "detail": row.get::<_, String>(3)?,
+                "created_by": row.get::<_, String>(4)?,
+                "assignee": row.get::<_, String>(5)?,
+                "scope": row.get::<_, String>(6)?,
+                "status": row.get::<_, String>(7)?,
+                "deadline": row.get::<_, Option<String>>(8)?,
+                "result_url": row.get::<_, Option<String>>(9)?,
+                "reason": row.get::<_, Option<String>>(10)?,
+                "history": serde_json::from_str::<serde_json::Value>(&history_raw).unwrap_or_default(),
+                "approval_decision_id": row.get::<_, Option<i64>>(12)?,
+                "created_at": row.get::<_, i64>(13)?,
+                "updated_at": row.get::<_, i64>(14)?,
+            }))
+        })?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    Ok(Json(serde_json::json!({
+        "messages": messages,
+        "pending_tasks": pending_tasks,
+        "decisions": decisions,
+    })))
 }
 
 #[derive(Deserialize)]
 struct AgentStatus {
-    agent: String,
+    agent: Option<String>,
     state: String,
     note: Option<String>,
 }
@@ -392,19 +373,28 @@ async fn agent_status(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(input): Json<AgentStatus>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    auth_client(&state, &headers)?;
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let me = auth::require_agent(&caller)
+        .map_err(status_to_core)?
+        .to_string();
+    if let Some(agent) = &input.agent {
+        if *agent != me {
+            return Err(core::CoreError::Forbidden(
+                "tidak boleh mengubah status agent lain".into(),
+            ));
+        }
+    }
     {
         let db = state.db.lock().unwrap();
         db.execute(
             "INSERT INTO agent_status(agent, state, note, updated_at) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(agent) DO UPDATE SET state = ?2, note = ?3, updated_at = ?4",
-            params![input.agent, input.state, input.note, now()],
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            params![me, input.state, input.note, core::now()],
+        )?;
     }
     let value = serde_json::json!({
-        "type": "agent_status.changed", "agent": input.agent,
+        "type": "agent_status.changed", "agent": me,
         "state": input.state, "note": input.note
     });
     emit(&state, value.clone());
@@ -429,7 +419,7 @@ async fn pairing_code(
     let db = state.db.lock().unwrap();
     db.execute(
         "INSERT INTO pairing_codes(code, name, expires_at) VALUES(?1, ?2, ?3)",
-        params![code, input.name, now() + 300],
+        params![code, input.name, core::now() + 300],
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"code": code, "expires_in": 300})))
@@ -448,7 +438,7 @@ async fn pairing_redeem(
     let name: String = db
         .query_row(
             "SELECT name FROM pairing_codes WHERE code = ?1 AND used = 0 AND expires_at > ?2",
-            params![input.code, now()],
+            params![input.code, core::now()],
             |r| r.get(0),
         )
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
@@ -457,7 +447,7 @@ async fn pairing_redeem(
     let token = auth::random_hex(48);
     db.execute(
         "INSERT INTO clients(name, token_hash, last_seen) VALUES(?1, ?2, ?3)",
-        params![name, auth::hash_token(&token), now()],
+        params![name, auth::hash_token(&token), core::now()],
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"token": token, "name": name})))
@@ -467,9 +457,14 @@ async fn upload_attachment(
     State(state): State<AppState>,
     headers: HeaderMap,
     mut multipart: Multipart,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    auth_client(&state, &headers)?;
-    while let Some(field) = multipart.next_field().await.map_err(|_| StatusCode::BAD_REQUEST)? {
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let uploaded_by = caller_identity(&caller);
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| core::CoreError::BadRequest("multipart tidak valid".into()))?
+    {
         if field.name() != Some("file") {
             continue;
         }
@@ -482,38 +477,47 @@ async fn upload_attachment(
             .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
             .collect::<String>();
         let filename = if filename.is_empty() { "file".to_string() } else { filename };
-        let data = field.bytes().await.map_err(|_| StatusCode::BAD_REQUEST)?;
+        let data = field
+            .bytes()
+            .await
+            .map_err(|_| core::CoreError::BadRequest("isi file tidak terbaca".into()))?;
         if data.len() > state.cfg.max_attachment_bytes {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            return Err(core::CoreError::PayloadTooLarge(
+                "ukuran lampiran melebihi batas".into(),
+            ));
         }
         let stored_name = format!("{}-{}", auth::random_hex(16), filename);
         std::fs::write(state.cfg.attachments_dir.join(&stored_name), &data)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| core::CoreError::Internal(e.to_string()))?;
         let db = state.db.lock().unwrap();
         db.execute(
-            "INSERT INTO attachments(filename, stored_name, size, created_at) VALUES(?1, ?2, ?3, ?4)",
-            params![filename, stored_name, data.len() as i64, now()],
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            "INSERT INTO attachments(filename, stored_name, size, uploaded_by, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![filename, stored_name, data.len() as i64, uploaded_by, core::now()],
+        )?;
         let id = db.last_insert_rowid();
         return Ok(Json(serde_json::json!({"id": id, "filename": filename, "size": data.len()})));
     }
-    Err(StatusCode::BAD_REQUEST)
+    Err(core::CoreError::BadRequest("field file tidak ditemukan".into()))
 }
 
 async fn download_attachment(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
-) -> Result<Response, StatusCode> {
-    auth_client(&state, &headers)?;
+) -> Result<Response, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
     let stored_name: String = {
         let db = state.db.lock().unwrap();
+        if !core::can_access_attachment(&db, &caller, id)? {
+            return Err(core::CoreError::Forbidden(
+                "lampiran bukan untuk agent ini".into(),
+            ));
+        }
         db.query_row("SELECT stored_name FROM attachments WHERE id = ?1", params![id], |r| r.get(0))
-            .map_err(|_| StatusCode::NOT_FOUND)?
+            .map_err(|_| core::CoreError::NotFound("lampiran tidak ditemukan".into()))?
     };
     let data = std::fs::read(state.cfg.attachments_dir.join(stored_name))
-        .map_err(|_| StatusCode::NOT_FOUND)?;
+        .map_err(|_| core::CoreError::NotFound("lampiran tidak ditemukan".into()))?;
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response())
 }
 
@@ -529,11 +533,15 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
     let mut headers = HeaderMap::new();
-    headers.insert(
-        header::AUTHORIZATION,
-        format!("Bearer {}", q.token).parse().unwrap(),
-    );
-    auth_client(&state, &headers)?;
+    let auth_val = format!("Bearer {}", q.token)
+        .parse()
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    headers.insert(header::AUTHORIZATION, auth_val);
+    let caller = {
+        let db = state.db.lock().unwrap();
+        auth::authenticate(&db, &state.cfg.admin_token, &headers)?
+    };
+    auth::require_owner(&caller)?;
     let since = q.last_message_id.unwrap_or(0);
     Ok(ws.on_upgrade(move |socket| ws_session(socket, state, since)))
 }
@@ -542,7 +550,7 @@ async fn ws_session(socket: WebSocket, state: AppState, since: i64) {
     let (mut sender, mut receiver) = socket.split();
     let missed = {
         let db = state.db.lock().unwrap();
-        fetch_messages(&db, since, 500)
+        core::list_messages_for_owner(&db, since, 500).unwrap_or_default()
     };
     for msg in missed {
         let text = serde_json::json!({"type": "message.created", "message": msg}).to_string();
