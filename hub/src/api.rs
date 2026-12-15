@@ -371,6 +371,7 @@ pub async fn rotate_agent_token_handler(
             serde_json::json!({}),
         )?;
     }
+    crate::mcp::invalidate_agent_sessions(&state.mcp_sessions, &agent_id);
     Ok(Json(serde_json::json!({"agent_id": agent_id, "token": token})))
 }
 
@@ -405,6 +406,9 @@ pub async fn set_agent_active_handler(
             &agent_id,
             serde_json::json!({"is_active": input.is_active}),
         )?;
+    }
+    if !input.is_active {
+        crate::mcp::invalidate_agent_sessions(&state.mcp_sessions, &agent_id);
     }
     Ok(Json(serde_json::json!({"agent_id": agent_id, "is_active": input.is_active})))
 }

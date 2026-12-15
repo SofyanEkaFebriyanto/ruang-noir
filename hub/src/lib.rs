@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod core;
 pub mod db;
+pub mod mcp;
 pub mod routing;
 pub mod tasks;
 pub mod ws;
@@ -24,6 +25,7 @@ pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub cfg: Config,
     pub events: broadcast::Sender<String>,
+    pub mcp_sessions: mcp::McpSessionStore,
 }
 
 pub fn emit(state: &AppState, value: serde_json::Value) {
@@ -38,6 +40,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         db: Arc::new(Mutex::new(conn)),
         cfg,
         events,
+        mcp_sessions: mcp::new_session_store(),
     };
     Ok(Router::new()
         .route("/", get(api::index_ui))
@@ -59,6 +62,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/attachments", post(api::upload_attachment_handler))
         .route("/attachments/{id}", get(api::download_attachment_handler))
         .route("/ws", get(ws::ws_handler))
+        .route("/mcp", post(mcp::mcp_post).get(mcp::mcp_get).delete(mcp::mcp_delete))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state))
 }
