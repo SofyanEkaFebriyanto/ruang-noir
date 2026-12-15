@@ -7,11 +7,14 @@
 <style>
   :root{
     --bg:#0a0a0b; --panel:#121214; --panel2:#17171a; --line:#26262b;
-    --text:#f2f2f0; --muted:#9a9aa3; --accent:#3b82f6;
+    --text:#f2f2f0; --muted:#9a9aa3; --muted-strong:#b5b5bd; --accent:#3b82f6;
+    /* Isian tombol primer lebih gelap: teks putih di atasnya 5,17:1 (AA),
+       --accent terang cuma 3,68:1 jadi hanya untuk garis dan fokus. */
+    --accent-fill:#2563eb;
     --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
     --rancang:#f97316;
     /* Lebar panel Muse, harus sama dengan panel_geometry di Rust. */
-    --panel-w:min(480px,45vw);
+    --panel-w:min(540px,45vw);
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
@@ -32,11 +35,15 @@
   .nav-item{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);
     padding:9px 10px;border-radius:8px;min-height:44px}
   .nav-item.active{background:var(--panel2)}
-  .nav-item[disabled]{color:var(--muted);cursor:default}
+  /* Nonaktif harus kebaca nonaktif: garis putus-putus plus teks menyusul,
+     bukan cuma warna redup yang bisa ketukar teks sekunder biasa. */
+  .nav-item[disabled]{color:var(--muted-strong);opacity:1;cursor:not-allowed;
+    border:1px dashed var(--line);margin-top:6px}
   .agent{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);
     border-radius:10px;margin-bottom:8px;background:var(--panel2);width:100%;
     text-align:left;color:var(--text);min-height:56px}
-  .agent:hover{border-color:var(--muted)}
+  /* Hover cuma naikkan surface. Outline tegas disimpan buat aktif dan fokus keyboard. */
+  .agent:hover{background:#1e1e22}
   .agent.active{border-color:var(--agent,var(--accent));background:var(--panel)}
   /* Garis identitas, bukan titik: titik warna kebaca status online. */
   .dot{width:4px;height:30px;border-radius:2px;flex:none}
@@ -45,7 +52,7 @@
   .agent b{display:block;font-size:14px}
   .agent b{color:var(--text)}
   .agent span span{color:var(--muted);font-size:12px}
-  .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11px;
+  .badge{margin-left:auto;background:var(--accent-fill);color:#fff;font-size:11px;
     padding:2px 8px;border-radius:999px;display:none}
   .badge.on{display:block}
   main{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -62,7 +69,7 @@
   .msg .quote{border-left:3px solid var(--line);padding:4px 10px;color:var(--muted);
     font-size:13px;margin-bottom:5px;white-space:pre-wrap}
   .msg .att{display:inline-block;margin-top:6px;color:var(--accent);font-size:13px}
-  .msg .reply-btn{background:none;border:0;color:var(--muted);font-size:12px;padding:4px 0;min-height:32px}
+  .msg .reply-btn{background:none;border:0;color:var(--muted-strong);font-size:13px;padding:4px 0;min-height:36px;text-decoration:underline;text-underline-offset:3px}
   .decision{border:1px solid var(--accent);border-radius:12px;padding:14px;max-width:720px;background:var(--panel)}
   .decision p{margin:0 0 10px}
   .decision .opts{display:flex;gap:8px;flex-wrap:wrap}
@@ -79,30 +86,43 @@
   textarea::placeholder{color:var(--muted);opacity:1}
   textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
-  .send{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
   .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
     border:1px solid var(--line);border-radius:16px}
   .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
     border-radius:10px;padding:12px;margin:8px 0;font:inherit}
-  .pairing button{width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;
+  .pairing button{width:100%;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;
     padding:13px;font-weight:600;min-height:48px}
   .err{color:var(--gaet);font-size:13px;min-height:18px}
   .tabs{display:none}
-  /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=48 dari Rust),
+  /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
-  #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:48px;z-index:50;
+  #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
     display:flex;align-items:center;gap:6px;padding:0 10px;
     background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
   #panelBar[hidden]{display:none}
   #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
   #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);
-    border-radius:8px;padding:6px 7px;min-height:40px;font-size:12px;white-space:nowrap}
-  #panelBar .act{min-width:36px}
+    border-radius:8px;padding:6px 7px;min-height:44px;font-size:12px;white-space:nowrap}
+  #panelBar .act{min-width:44px;min-height:44px}
   #panelBar button.active{color:var(--text);border-color:var(--agent,var(--accent));font-weight:600}
   #panelBar .act{color:var(--text)}
-  @media (max-width:700px){ #panelBar{width:100vw;border-left:0} body.panel-open .layout{padding-right:0} }
+  /* Di bawah 1280 panel jadi drawer menimpa ruang tim, bukan menyusutkannya.
+     Lebar sama dengan panel_geometry di Rust. */
+  @media (max-width:1279px){
+    :root{--panel-w:min(540px,85vw)}
+    body.panel-open .layout{grid-template-columns:240px minmax(0,1fr) 300px;padding-right:0}
+    /* Drawer menimpa layout utuh, jadi kolom Hub tetap terisi di belakangnya.
+       Tanpa ini kolom 300px kosong melompong di bawah panel. */
+    body.panel-open aside.right{display:block}
+  }
+  @media (max-width:700px){
+    :root{--panel-w:100vw}
+    #panelBar{width:100vw;border-left:0}
+    body.panel-open .layout{padding-right:0}
+  }
   @media (max-width:860px){
     .layout{grid-template-columns:1fr}
     aside{display:none}

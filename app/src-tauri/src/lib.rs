@@ -3,17 +3,24 @@ use tauri::{LogicalPosition, LogicalSize, Manager};
 const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
 /// supaya tombol Tutup / ganti agent / Reload tidak pernah tertutup panel.
-const TOOLBAR_H: f64 = 48.0;
+const TOOLBAR_H: f64 = 52.0;
 
 fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let width = size.width as f64 / scale;
     let height = size.height as f64 / scale;
-    // Layar sempit: panel full width di bawah toolbar.
-    // Layar lebar: panel kanan maks 480px, sama seperti --panel-w di CSS.
-    // 420px lama terlalu sempit, teks panel Muse kepotong (audit Rancang).
-    let panel_w = if width < 700.0 { width } else { 480.0_f64.min(width * 0.45) };
+    // Sama seperti --panel-w di CSS, tiga rezim:
+    // di bawah 700 full width, 700 sampai 1279 drawer maks 540px / 85vw
+    // menimpa ruang tim, 1280 ke atas panel kanan maks 540px / 45vw.
+    // 480px lama terlalu sempit, isi panel Muse kepotong (audit Rancang).
+    let panel_w = if width < 700.0 {
+        width
+    } else if width < 1280.0 {
+        540.0_f64.min(width * 0.85)
+    } else {
+        540.0_f64.min(width * 0.45)
+    };
     Ok((
         LogicalPosition::new(width - panel_w, TOOLBAR_H),
         LogicalSize::new(panel_w, (height - TOOLBAR_H).max(0.0)),
