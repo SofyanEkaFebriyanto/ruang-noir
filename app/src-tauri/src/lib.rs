@@ -1,6 +1,6 @@
 use tauri::{LogicalPosition, LogicalSize, Manager};
 
-const AGENTS: [&str; 5] = ["rakit", "gaet", "kulik", "sebar", "noir"];
+const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
 /// supaya tombol Tutup / ganti agent / Reload tidak pernah tertutup panel.
 const TOOLBAR_H: f64 = 48.0;

@@ -9,6 +9,7 @@
     --bg:#0a0a0b; --panel:#121214; --panel2:#17171a; --line:#26262b;
     --text:#f2f2f0; --muted:#9a9aa3; --accent:#3b82f6;
     --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
+    --rancang:#f97316;
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
@@ -26,10 +27,14 @@
   .nav-item.active{background:var(--panel2)}
   .nav-item[disabled]{color:var(--muted);cursor:default}
   .agent{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);
-    border-radius:10px;margin-bottom:8px;background:var(--panel2)}
+    border-radius:10px;margin-bottom:8px;background:var(--panel2);width:100%;
+    text-align:left;color:var(--text);min-height:56px}
+  .agent:hover{border-color:var(--muted)}
+  .agent.active{border-color:var(--agent,var(--accent));background:var(--panel)}
   .dot{width:10px;height:10px;border-radius:50%;flex:none}
   .agent b{display:block;font-size:14px}
-  .agent span{color:var(--muted);font-size:12px}
+  .agent b{color:var(--text)}
+  .agent span span{color:var(--muted);font-size:12px}
   .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11px;
     padding:2px 8px;border-radius:999px;display:none}
   .badge.on{display:block}
@@ -61,6 +66,7 @@
   .reply-bar.on{display:flex}
   .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
   .composer-row{display:flex;gap:8px;align-items:flex-end}
+  textarea::placeholder{color:var(--muted);opacity:1}
   textarea{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
@@ -80,10 +86,11 @@
     display:flex;align-items:center;gap:6px;padding:0 10px;
     background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
   #panelBar[hidden]{display:none}
-  #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto}
+  #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
   #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);
-    border-radius:8px;padding:6px 10px;min-height:36px;font-size:13px;white-space:nowrap}
-  #panelBar button.active{color:var(--text);border-color:var(--accent);font-weight:600}
+    border-radius:8px;padding:6px 7px;min-height:40px;font-size:12px;white-space:nowrap}
+  #panelBar .act{min-width:36px}
+  #panelBar button.active{color:var(--text);border-color:var(--agent,var(--accent));font-weight:600}
   #panelBar .act{color:var(--text)}
   @media (max-width:700px){ #panelBar{width:100vw;border-left:0} }
   @media (max-width:860px){
@@ -113,7 +120,7 @@
   </aside>
   <main>
     <div class="room-head"><b>Ruang tim</b><span class="conn" id="conn">menghubungkan</span></div>
-    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, atau @noir.</div></div>
+    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
       <div class="composer-row">
@@ -126,7 +133,7 @@
   </main>
   <aside class="right">
     <h1>Hub Muse</h1>
-    <p class="sub">Panel approve menyusul di spike dua</p>
+    <p class="sub">Pilih agent untuk buka panel Muse-nya</p>
     <div id="agents"></div>
   </aside>
 </div>
@@ -142,8 +149,8 @@
 
 <div id="panelBar" hidden role="toolbar" aria-label="Panel Muse">
   <div class="switch" id="panelSwitch"></div>
-  <button class="act" id="panelReload" type="button" title="Muat ulang panel Muse">Reload</button>
-  <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim">✕ Tutup</button>
+  <button class="act" id="panelReload" type="button" title="Muat ulang panel Muse" aria-label="Muat ulang panel Muse">↻</button>
+  <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim" aria-label="Tutup panel">✕</button>
 </div>
 
 <nav class="tabs">
@@ -155,7 +162,7 @@
 <script>
 const AGENTS = [
   ["rakit","Rakit","coding"],["gaet","Gaet","marketing"],["kulik","Kulik","riset"],
-  ["sebar","Sebar","sosmed"],["noir","Noir","asisten"]
+  ["sebar","Sebar","sosmed"],["noir","Noir","asisten"],["rancang","Rancang","desain"]
 ];
 const $ = id => document.getElementById(id);
 const store = {
@@ -167,9 +174,10 @@ let lastId = 0, replyTo = null, seen = new Set();
 
 function renderAgents(){
   $("agents").innerHTML = AGENTS.map(([id,name,role]) =>
-    `<div class="agent" data-agent="${id}" title="Buka panel Muse ${name}"><span class="dot" style="background:var(--${id})"></span>
-     <div><b>${name}</b><span id="status-${id}">${role}</span></div>
-     <span class="badge" id="badge-${id}">approve</span></div>`).join("");
+    `<button type="button" class="agent" data-agent="${id}" style="--agent:var(--${id})"
+       aria-pressed="false" title="Buka panel Muse ${name}"><span class="dot" style="background:var(--${id})"></span>
+     <span><b>${name}</b><span id="status-${id}">${role}</span></span>
+     <span class="badge" id="badge-${id}">approve</span></button>`).join("");
 }
 renderAgents();
 
@@ -183,10 +191,20 @@ const tauriInvoke = () =>
 function renderPanelSwitch(){
   $("panelSwitch").innerHTML = AGENTS.map(([id,name]) =>
     `<button type="button" data-switch="${id}" class="${id===activePanel?"active":""}"
+       style="--agent:var(--${id})"
        title="Ganti ke akun Muse ${name}">${name}</button>`).join("");
   $("panelSwitch").querySelectorAll("[data-switch]").forEach(btn => {
     btn.onclick = () => openPanel(btn.dataset.switch);
   });
+  document.querySelectorAll("[data-agent]").forEach(el => {
+    const on = el.dataset.agent === activePanel;
+    el.classList.toggle("active", on);
+    el.setAttribute("aria-pressed", String(on));
+  });
+  // Enam tombol di toolbar 420px: tombol aktif digeser masuk pandangan,
+  // bukan kepotong di ujung kanan (kasus Rancang paling akhir).
+  $("panelSwitch").querySelector(".active")
+    ?.scrollIntoView({block:"nearest", inline:"nearest"});
 }
 
 async function openPanel(agent){
@@ -204,6 +222,7 @@ $("panelClose").onclick = async () => {
   const invoke = tauriInvoke();
   try { if (invoke) await invoke("close_panels"); } catch (e) { /* panel sudah mati */ }
   activePanel = null;
+  renderPanelSwitch();
   $("panelBar").hidden = true;
 };
 $("panelReload").onclick = async () => {
