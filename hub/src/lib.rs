@@ -6,15 +6,16 @@ use axum::{
     Json, Router,
 };
 use futures_util::{SinkExt, StreamExt};
-use rand::Rng;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::sync::broadcast;
+
+pub mod auth;
+pub mod db;
 
 #[derive(Clone)]
 pub struct Config {
@@ -49,71 +50,9 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-fn hash_token(token: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(token.as_bytes());
-    format!("{:x}", h.finalize())
-}
-
-fn random_token() -> String {
-    let mut rng = rand::thread_rng();
-    (0..48).map(|_| format!("{:x}", rng.gen_range(0..16))).collect()
-}
-
-fn init_db(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS messages(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            room TEXT NOT NULL DEFAULT 'tim',
-            author TEXT NOT NULL,
-            body TEXT NOT NULL,
-            reply_to INTEGER,
-            attachment_id INTEGER,
-            created_at INTEGER NOT NULL);
-         CREATE TABLE IF NOT EXISTS decisions(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            question TEXT NOT NULL,
-            options TEXT NOT NULL,
-            author TEXT NOT NULL,
-            chosen TEXT,
-            chosen_by TEXT,
-            chosen_at INTEGER,
-            status TEXT NOT NULL DEFAULT 'open',
-            created_at INTEGER NOT NULL);
-         CREATE TABLE IF NOT EXISTS agent_status(
-            agent TEXT PRIMARY KEY,
-            state TEXT NOT NULL,
-            note TEXT,
-            updated_at INTEGER NOT NULL);
-         CREATE TABLE IF NOT EXISTS offsets(
-            agent TEXT PRIMARY KEY,
-            last_message_id INTEGER NOT NULL DEFAULT 0);
-         CREATE TABLE IF NOT EXISTS clients(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            token_hash TEXT NOT NULL,
-            last_seen INTEGER);
-         CREATE TABLE IF NOT EXISTS pairing_codes(
-            code TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            expires_at INTEGER NOT NULL,
-            used INTEGER NOT NULL DEFAULT 0);
-         CREATE TABLE IF NOT EXISTS attachments(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            filename TEXT NOT NULL,
-            stored_name TEXT NOT NULL,
-            size INTEGER NOT NULL,
-            created_at INTEGER NOT NULL);",
-    )
-}
-
 pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&cfg.attachments_dir)?;
-    if let Some(parent) = cfg.db_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let conn = Connection::open(&cfg.db_path)?;
-    init_db(&conn)?;
+    let conn = db::open_db(&cfg.db_path)?;
     let (events, _) = broadcast::channel(256);
     let state = AppState { db: Arc::new(Mutex::new(conn)), cfg, events };
     Ok(Router::new()
@@ -128,6 +67,9 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/agent/status", post(agent_status))
         .route("/pairing/codes", post(pairing_code))
         .route("/pairing/redeem", post(pairing_redeem))
+        .route("/admin/agents", get(list_admin_agents))
+        .route("/admin/agents/{agent_id}/token", post(rotate_agent_token_handler))
+        .route("/admin/agents/{agent_id}/active", post(set_agent_active_handler))
         .route("/attachments", post(upload_attachment))
         .route("/attachments/{id}", get(download_attachment))
         .route("/ws", get(ws_handler))
@@ -135,27 +77,120 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .with_state(state))
 }
 
-fn bearer(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .map(|s| s.to_string())
+// Spike 1 compat (Task 1): map Caller to String until Task 2 splits handlers.
+fn auth_client(state: &AppState, headers: &HeaderMap) -> Result<String, StatusCode> {
+    let db = state.db.lock().unwrap();
+    match auth::authenticate(&db, &state.cfg.admin_token, headers)? {
+        auth::Caller::Owner { actor, .. } => Ok(actor),
+        auth::Caller::Agent { agent_id } => Ok(agent_id),
+    }
 }
 
-fn auth_client(state: &AppState, headers: &HeaderMap) -> Result<String, StatusCode> {
-    let token = bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    if token == state.cfg.admin_token {
-        return Ok("admin".into());
-    }
+async fn list_admin_agents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
     let db = state.db.lock().unwrap();
-    let name: Result<String, _> = db.query_row(
-        "SELECT name FROM clients WHERE token_hash = ?1",
-        params![hash_token(&token)],
-        |r| r.get(0),
-    );
-    name.map_err(|_| StatusCode::UNAUTHORIZED)
+    let caller = auth::authenticate(&db, &state.cfg.admin_token, &headers)?;
+    auth::require_admin(&caller)?;
+    let agents = {
+        let mut stmt = db
+            .prepare(
+                "SELECT agent_id, display_name, role, color, agent_type, scopes, task_prefix, poll_interval_minutes, is_active
+                 FROM agents ORDER BY agent_id ASC",
+            )
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let scopes_raw: String = row.get(5)?;
+                let scopes: serde_json::Value =
+                    serde_json::from_str(&scopes_raw).unwrap_or_default();
+                Ok(serde_json::json!({
+                    "agent_id": row.get::<_, String>(0)?,
+                    "display_name": row.get::<_, String>(1)?,
+                    "role": row.get::<_, String>(2)?,
+                    "color": row.get::<_, String>(3)?,
+                    "agent_type": row.get::<_, String>(4)?,
+                    "scopes": scopes,
+                    "task_prefix": row.get::<_, String>(6)?,
+                    "poll_interval_minutes": row.get::<_, i64>(7)?,
+                    "is_active": row.get::<_, i64>(8)? == 1,
+                }))
+            })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        rows.filter_map(|r| r.ok()).collect::<Vec<serde_json::Value>>()
+    };
+    Ok(Json(serde_json::json!({"agents": agents})))
+}
+
+async fn rotate_agent_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(agent_id): Path<String>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let db = state.db.lock().unwrap();
+    let caller = auth::authenticate(&db, &state.cfg.admin_token, &headers)?;
+    auth::require_admin(&caller)?;
+    let actor = auth::require_owner(&caller)?.to_string();
+    let token = format!("rn_{agent_id}_{}", auth::random_hex(40));
+    let changed = db
+        .execute(
+            "UPDATE agents SET token_hash = ?1
+             WHERE agent_id = ?2 AND agent_type = 'agent'",
+            params![auth::hash_token(&token), agent_id],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if changed == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    db.execute(
+        "INSERT INTO audit_log(actor_id, action, target_type, target_id, detail, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![actor, "agent.token_rotated", "agent", agent_id, "{}", now()],
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({"agent_id": agent_id, "token": token})))
+}
+
+#[derive(Deserialize)]
+struct SetActiveRequest {
+    is_active: bool,
+}
+
+async fn set_agent_active_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(agent_id): Path<String>,
+    Json(input): Json<SetActiveRequest>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let db = state.db.lock().unwrap();
+    let caller = auth::authenticate(&db, &state.cfg.admin_token, &headers)?;
+    auth::require_admin(&caller)?;
+    let actor = auth::require_owner(&caller)?.to_string();
+    let changed = db
+        .execute(
+            "UPDATE agents SET is_active = ?1
+             WHERE agent_id = ?2 AND agent_type = 'agent'",
+            params![if input.is_active { 1 } else { 0 }, agent_id],
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if changed == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    db.execute(
+        "INSERT INTO audit_log(actor_id, action, target_type, target_id, detail, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            actor,
+            "agent.active_changed",
+            "agent",
+            agent_id,
+            serde_json::json!({"is_active": input.is_active}).to_string(),
+            now()
+        ],
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({"agent_id": agent_id, "is_active": input.is_active})))
 }
 
 fn emit(state: &AppState, value: serde_json::Value) {
@@ -295,7 +330,7 @@ async fn choose_decision(
 
 #[derive(Deserialize)]
 struct PollQuery {
-    agent: String,
+    agent: Option<String>,
 }
 
 async fn agent_poll(
@@ -303,12 +338,17 @@ async fn agent_poll(
     headers: HeaderMap,
     Query(q): Query<PollQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    auth_client(&state, &headers)?;
+    // Task 1 compat: default to caller identity when ?agent= omitted (Task 2 derives from Caller).
+    let caller_id = auth_client(&state, &headers)?;
+    let agent = match q.agent {
+        Some(a) => a,
+        None => caller_id,
+    };
     let db = state.db.lock().unwrap();
     let since: i64 = db
         .query_row(
             "SELECT last_message_id FROM offsets WHERE agent = ?1",
-            params![q.agent],
+            params![agent],
             |r| r.get(0),
         )
         .unwrap_or(0);
@@ -317,7 +357,7 @@ async fn agent_poll(
         db.execute(
             "INSERT INTO offsets(agent, last_message_id) VALUES(?1, ?2)
              ON CONFLICT(agent) DO UPDATE SET last_message_id = ?2",
-            params![q.agent, last.id],
+            params![agent, last.id],
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
@@ -381,11 +421,11 @@ async fn pairing_code(
     headers: HeaderMap,
     Json(input): Json<PairingCodeReq>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let token = bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let token = auth::bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
     if token != state.cfg.admin_token {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let code = random_token()[..12].to_string();
+    let code = auth::random_hex(12);
     let db = state.db.lock().unwrap();
     db.execute(
         "INSERT INTO pairing_codes(code, name, expires_at) VALUES(?1, ?2, ?3)",
@@ -414,10 +454,10 @@ async fn pairing_redeem(
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
     db.execute("UPDATE pairing_codes SET used = 1 WHERE code = ?1", params![input.code])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let token = random_token();
+    let token = auth::random_hex(48);
     db.execute(
         "INSERT INTO clients(name, token_hash, last_seen) VALUES(?1, ?2, ?3)",
-        params![name, hash_token(&token), now()],
+        params![name, auth::hash_token(&token), now()],
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"token": token, "name": name})))
@@ -446,7 +486,7 @@ async fn upload_attachment(
         if data.len() > state.cfg.max_attachment_bytes {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        let stored_name = format!("{}-{}", random_token()[..16].to_string(), filename);
+        let stored_name = format!("{}-{}", auth::random_hex(16), filename);
         std::fs::write(state.cfg.attachments_dir.join(&stored_name), &data)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let db = state.db.lock().unwrap();
