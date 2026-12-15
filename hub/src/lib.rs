@@ -18,6 +18,7 @@ pub mod auth;
 pub mod core;
 pub mod db;
 pub mod routing;
+pub mod tasks;
 
 #[derive(Clone)]
 pub struct Config {
@@ -47,6 +48,10 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/messages", post(post_message).get(list_messages))
         .route("/decisions", post(post_decision))
         .route("/decisions/{id}/choose", post(choose_decision))
+        .route("/tasks", get(list_tasks_handler).post(create_task_handler))
+        .route("/tasks/{id}/approve", post(approve_task_handler))
+        .route("/tasks/{id}/reject", post(reject_task_handler))
+        .route("/audit", get(list_audit_handler))
         .route("/agent/poll", get(agent_poll))
         .route("/agent/status", post(agent_status))
         .route("/pairing/codes", post(pairing_code))
@@ -254,23 +259,135 @@ async fn choose_decision(
     Json(input): Json<Choose>,
 ) -> Result<Json<serde_json::Value>, core::CoreError> {
     let caller = authenticate_caller(&state, &headers)?;
-    let client = caller_identity(&caller);
-    {
-        let db = state.db.lock().unwrap();
-        let changed = db.execute(
-            "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
-             WHERE id = ?4 AND status = 'open'",
-            params![input.choice, client, core::now(), id],
-        )?;
-        if changed == 0 {
-            return Err(core::CoreError::Conflict("keputusan sudah dipilih".into()));
-        }
+    let actor = auth::require_owner(&caller).map_err(status_to_core)?.to_string();
+    let res = {
+        let mut db = state.db.lock().unwrap();
+        core::choose_decision(&mut db, &actor, id, &input.choice)?
+    };
+    emit(&state, res.decision_event.clone());
+    if let Some(task) = res.linked_task {
+        emit(&state, serde_json::json!({"type": "task.updated", "task": task}));
     }
-    let value = serde_json::json!({
-        "type": "decision.resolved", "id": id, "chosen": input.choice, "chosen_by": client
-    });
-    emit(&state, value.clone());
-    Ok(Json(value))
+    Ok(Json(res.decision_event))
+}
+
+#[derive(Deserialize)]
+struct ListTasksQuery {
+    status: Option<String>,
+    assignee: Option<String>,
+}
+
+async fn list_tasks_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListTasksQuery>,
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let assignee = match &caller {
+        auth::Caller::Owner { .. } => q.assignee.as_deref(),
+        auth::Caller::Agent { agent_id } => Some(agent_id.as_str()),
+    };
+    let db = state.db.lock().unwrap();
+    let tasks = core::list_tasks(&db, q.status.as_deref(), assignee)?;
+    Ok(Json(serde_json::json!({"tasks": tasks})))
+}
+
+async fn create_task_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<crate::tasks::CreateTaskInput>,
+) -> Result<Json<crate::tasks::TaskRecord>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let actor = caller_identity(&caller);
+    let task = {
+        let mut db = state.db.lock().unwrap();
+        core::create_task(&mut db, &actor, input)?
+    };
+    emit(&state, serde_json::json!({"type": "task.created", "task": task}));
+    Ok(Json(task))
+}
+
+#[derive(Deserialize)]
+struct ApproveReq {
+    note: Option<String>,
+}
+
+async fn approve_task_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<ApproveReq>>,
+) -> Result<Json<crate::tasks::TaskRecord>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let actor = auth::require_owner(&caller).map_err(status_to_core)?.to_string();
+    let note = body.and_then(|b| b.0.note);
+    let (task, resolved_did) = {
+        let mut db = state.db.lock().unwrap();
+        core::approve_task_owner(&mut db, &actor, &id, note.as_deref())?
+    };
+    if let Some(did) = resolved_did {
+        emit(
+            &state,
+            serde_json::json!({
+                "type": "decision.resolved",
+                "id": did,
+                "chosen": "Setujui",
+                "chosen_by": actor,
+            }),
+        );
+    }
+    emit(&state, serde_json::json!({"type": "task.updated", "task": task}));
+    Ok(Json(task))
+}
+
+#[derive(Deserialize)]
+struct RejectReq {
+    reason: String,
+}
+
+async fn reject_task_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<RejectReq>,
+) -> Result<Json<crate::tasks::TaskRecord>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    let actor = auth::require_owner(&caller).map_err(status_to_core)?.to_string();
+    let (task, resolved_did) = {
+        let mut db = state.db.lock().unwrap();
+        core::reject_task_owner(&mut db, &actor, &id, &input.reason)?
+    };
+    if let Some(did) = resolved_did {
+        emit(
+            &state,
+            serde_json::json!({
+                "type": "decision.resolved",
+                "id": did,
+                "chosen": "Tolak / Revisi",
+                "chosen_by": actor,
+            }),
+        );
+    }
+    emit(&state, serde_json::json!({"type": "task.updated", "task": task}));
+    Ok(Json(task))
+}
+
+#[derive(Deserialize)]
+struct AuditQuery {
+    limit: Option<i64>,
+    actor: Option<String>,
+}
+
+async fn list_audit_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AuditQuery>,
+) -> Result<Json<serde_json::Value>, core::CoreError> {
+    let caller = authenticate_caller(&state, &headers)?;
+    auth::require_owner(&caller).map_err(status_to_core)?;
+    let db = state.db.lock().unwrap();
+    let audit = core::list_audit(&db, q.limit.unwrap_or(50), q.actor.as_deref())?;
+    Ok(Json(serde_json::json!({"audit": audit})))
 }
 
 #[derive(Deserialize)]
@@ -326,35 +443,7 @@ async fn agent_poll(
         })?;
         rows.filter_map(|r| r.ok()).collect()
     };
-    // Tugas 'baru' milik agent ini. Mesin tugas lengkap (Task 3) mengganti
-    // query langsung ini dengan core::list_tasks.
-    let pending_tasks: Vec<serde_json::Value> = {
-        let mut stmt = db.prepare(
-            "SELECT id, code, title, detail, created_by, assignee, scope, status, deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
-             FROM tasks WHERE assignee = ?1 AND status = 'baru' ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map(params![me], |row| {
-            let history_raw: String = row.get(11)?;
-            Ok(serde_json::json!({
-                "id": row.get::<_, i64>(0)?,
-                "code": row.get::<_, String>(1)?,
-                "title": row.get::<_, String>(2)?,
-                "detail": row.get::<_, String>(3)?,
-                "created_by": row.get::<_, String>(4)?,
-                "assignee": row.get::<_, String>(5)?,
-                "scope": row.get::<_, String>(6)?,
-                "status": row.get::<_, String>(7)?,
-                "deadline": row.get::<_, Option<String>>(8)?,
-                "result_url": row.get::<_, Option<String>>(9)?,
-                "reason": row.get::<_, Option<String>>(10)?,
-                "history": serde_json::from_str::<serde_json::Value>(&history_raw).unwrap_or_default(),
-                "approval_decision_id": row.get::<_, Option<i64>>(12)?,
-                "created_at": row.get::<_, i64>(13)?,
-                "updated_at": row.get::<_, i64>(14)?,
-            }))
-        })?;
-        rows.filter_map(|r| r.ok()).collect()
-    };
+    let pending_tasks = core::list_tasks(&db, Some("baru"), Some(me.as_str()))?;
     Ok(Json(serde_json::json!({
         "messages": messages,
         "pending_tasks": pending_tasks,

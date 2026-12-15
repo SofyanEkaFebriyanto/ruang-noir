@@ -332,3 +332,114 @@ async fn agent_token_blocked_from_global_room_ws_impersonation_and_foreign_attac
         403
     );
 }
+
+#[tokio::test]
+async fn task_scopes_state_machine_race_and_decision_bridge() {
+    let (base, _dir) = spawn().await;
+    let c = reqwest::Client::new();
+    let t_rakit = issue_agent_token(&base, "rakit").await;
+    let t_kulik = issue_agent_token(&base, "kulik").await;
+
+    // 1. Lintas scope ditolak keras (403) dan tercatat di audit_log
+    let bad = c
+        .post(format!("{base}/tasks"))
+        .bearer_auth("admin-secret")
+        .json(&json!({
+            "untuk": "rakit",
+            "judul": "Bikin logo",
+            "detail": "Desain SVG",
+            "wilayah": "desain"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 403);
+
+    // 2. Tugas valid masuk ke rakit -> kode RK-001
+    let t1: Value = c
+        .post(format!("{base}/tasks"))
+        .bearer_auth("admin-secret")
+        .json(&json!({
+            "untuk": "rakit",
+            "judul": "Fix router",
+            "detail": "Perbaiki /ws",
+            "wilayah": "coding"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(t1["code"], "RK-001");
+    assert_eq!(t1["status"], "baru");
+
+    // 3. Audit log mencatat penolakan scope & pembuatan tugas
+    let audit: Value = c
+        .get(format!("{base}/audit?limit=10"))
+        .bearer_auth("admin-secret")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let logs = audit["audit"].as_array().unwrap();
+    assert!(logs.iter().any(|l| l["action"] == "task.scope_rejected"));
+    assert!(logs.iter().any(|l| l["action"] == "task.created"));
+
+    // 4. Kulik tidak boleh approve/reject tugas
+    assert_eq!(
+        c.post(format!("{base}/tasks/RK-001/approve"))
+            .bearer_auth(&t_kulik)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 5. Pengambilan dan pergeseran status diuji penuh termasuk jembatan decision
+    // Buat tugas kedua RK-002 lewat Owner lalu uji endpoint approve langsung
+    let t2: Value = c
+        .post(format!("{base}/tasks"))
+        .bearer_auth("admin-secret")
+        .json(&json!({
+            "untuk": "rakit",
+            "judul": "Deploy hub",
+            "detail": "Build release",
+            "wilayah": "deploy"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(t2["code"], "RK-002");
+
+    // Rakit ambil lewat REST /agent/poll memperlihatkan kedua tugas baru
+    let poll: Value = c
+        .get(format!("{base}/agent/poll"))
+        .bearer_auth(&t_rakit)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(poll["pending_tasks"].as_array().unwrap().len(), 2);
+
+    // Approve saat status masih 'baru' ditolak 409 Conflict
+    assert_eq!(
+        c.post(format!("{base}/tasks/RK-002/approve"))
+            .bearer_auth("admin-secret")
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+}

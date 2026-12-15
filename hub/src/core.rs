@@ -4,12 +4,16 @@ use crate::routing::{
     resolve_agent_kirim_targets, resolve_agent_rest_targets, resolve_owner_message_targets,
     ResolvedDelivery, TargetInput,
 };
+use crate::tasks::{
+    parse_status, scope_allowed, validate_agent_transition, CreateTaskInput, TaskRecord,
+    TaskStatus,
+};
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
@@ -333,6 +337,470 @@ pub fn list_agents_public(
             "task_prefix": row.get::<_, String>(6)?,
             "poll_interval_minutes": row.get::<_, i64>(7)?,
             "is_active": row.get::<_, i64>(8)? == 1,
+        }))
+    })?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+pub struct TaskTransitionResult {
+    pub task: TaskRecord,
+    pub linked_decision: Option<serde_json::Value>,
+}
+
+pub struct DecisionChoiceResult {
+    pub decision_event: serde_json::Value,
+    pub linked_task: Option<TaskRecord>,
+}
+
+fn row_task(row: &rusqlite::Row) -> rusqlite::Result<TaskRecord> {
+    let history_raw: String = row.get(11)?;
+    let history: serde_json::Value =
+        serde_json::from_str(&history_raw).unwrap_or_else(|_| serde_json::json!([]));
+    Ok(TaskRecord {
+        id: row.get(0)?,
+        code: row.get(1)?,
+        title: row.get(2)?,
+        detail: row.get(3)?,
+        created_by: row.get(4)?,
+        assignee: row.get(5)?,
+        scope: row.get(6)?,
+        status: row.get(7)?,
+        deadline: row.get(8)?,
+        result_url: row.get(9)?,
+        reason: row.get(10)?,
+        history,
+        approval_decision_id: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
+    })
+}
+
+fn fetch_task_by_ref(conn: &Connection, id_or_code: &str) -> Result<TaskRecord, CoreError> {
+    let trimmed = id_or_code.trim();
+    let res = if let Ok(num) = trimmed.parse::<i64>() {
+        conn.query_row(
+            "SELECT id, code, title, detail, created_by, assignee, scope, status,
+                    deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
+             FROM tasks WHERE id = ?1 OR LOWER(code) = LOWER(?2)",
+            params![num, trimmed],
+            row_task,
+        )
+        .optional()?
+    } else {
+        conn.query_row(
+            "SELECT id, code, title, detail, created_by, assignee, scope, status,
+                    deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
+             FROM tasks WHERE LOWER(code) = LOWER(?1)",
+            params![trimmed],
+            row_task,
+        )
+        .optional()?
+    };
+    res.ok_or_else(|| CoreError::NotFound(format!("tugas '{trimmed}' tidak ditemukan")))
+}
+
+fn append_history(
+    existing: &serde_json::Value,
+    from: &str,
+    to: &str,
+    by: &str,
+    note: Option<&str>,
+) -> String {
+    let mut arr = existing.as_array().cloned().unwrap_or_default();
+    arr.push(serde_json::json!({
+        "from": from,
+        "to": to,
+        "by": by,
+        "at": now(),
+        "note": note,
+    }));
+    serde_json::Value::Array(arr).to_string()
+}
+
+pub fn create_task(
+    conn: &mut Connection,
+    actor: &str,
+    input: CreateTaskInput,
+) -> Result<TaskRecord, CoreError> {
+    if input.judul.trim().is_empty() || input.detail.trim().is_empty() {
+        return Err(CoreError::BadRequest("judul dan detail tugas wajib diisi".into()));
+    }
+    let assignee = input.untuk.trim().to_ascii_lowercase();
+    let scope = input.wilayah.trim().to_ascii_lowercase();
+    // Transaksi manual: audit penolakan scope wajib ter-commit sebelum
+    // penolakan dikembalikan, agar tidak ikut ter-rollback.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let agent_row: Option<(String, String, i64)> = tx
+        .query_row(
+            "SELECT scopes, task_prefix, is_active FROM agents WHERE agent_id = ?1 AND agent_type = 'agent'",
+            params![assignee],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((scopes_json, prefix, is_active)) = agent_row else {
+        return Err(CoreError::NotFound(format!("agent '{assignee}' tidak ditemukan")));
+    };
+    if is_active != 1 {
+        return Err(CoreError::BadRequest(format!(
+            "agent '{assignee}' sedang nonaktif"
+        )));
+    }
+    if !scope_allowed(&scopes_json, &scope) {
+        write_audit(
+            &tx,
+            actor,
+            "task.scope_rejected",
+            "agent",
+            &assignee,
+            serde_json::json!({"wilayah": scope, "judul": input.judul}),
+        )?;
+        tx.commit()?;
+        return Err(CoreError::Forbidden(format!(
+            "wilayah '{scope}' di luar scope agent '{assignee}'"
+        )));
+    }
+    let like_pattern = format!("{prefix}-%");
+    let next_num: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(CAST(SUBSTR(code, LENGTH(?1) + 2) AS INTEGER)), 0) + 1
+         FROM tasks WHERE code LIKE ?2",
+        params![prefix, like_pattern],
+        |r| r.get(0),
+    )?;
+    let code = format!("{prefix}-{next_num:03}");
+    let ts = now();
+    let history = serde_json::json!([{
+        "from": null,
+        "to": "baru",
+        "by": actor,
+        "at": ts,
+        "note": null
+    }])
+    .to_string();
+    tx.execute(
+        "INSERT INTO tasks(code, title, detail, created_by, assignee, scope, status, deadline, history, created_at, updated_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'baru', ?7, ?8, ?9, ?10)",
+        params![
+            code,
+            input.judul,
+            input.detail,
+            actor,
+            assignee,
+            scope,
+            input.deadline,
+            history,
+            ts,
+            ts
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    write_audit(
+        &tx,
+        actor,
+        "task.created",
+        "task",
+        &code,
+        serde_json::json!({"assignee": assignee, "scope": scope}),
+    )?;
+    let task = fetch_task_by_ref(&tx, &id.to_string())?;
+    tx.commit()?;
+    Ok(task)
+}
+
+pub fn claim_task(
+    conn: &mut Connection,
+    agent_id: &str,
+    id_or_code: &str,
+) -> Result<TaskRecord, CoreError> {
+    with_immediate_tx(conn, |tx| {
+        let task = fetch_task_by_ref(tx, id_or_code)?;
+        if task.assignee != agent_id {
+            return Err(CoreError::Forbidden("tugas ini bukan untuk agent ini".into()));
+        }
+        if task.status != "baru" {
+            return Err(CoreError::Conflict(
+                "tugas sudah diambil atau status bukan baru".into(),
+            ));
+        }
+        let ts = now();
+        let history = append_history(&task.history, "baru", "diambil", agent_id, None);
+        let changed = tx.execute(
+            "UPDATE tasks SET status = 'diambil', history = ?1, updated_at = ?2
+             WHERE id = ?3 AND assignee = ?4 AND status = 'baru'",
+            params![history, ts, task.id, agent_id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::Conflict(
+                "tugas gagal diambil karena sudah berubah".into(),
+            ));
+        }
+        write_audit(
+            tx,
+            agent_id,
+            "task.claimed",
+            "task",
+            &task.code,
+            serde_json::json!({}),
+        )?;
+        fetch_task_by_ref(tx, &task.code)
+    })
+}
+
+pub fn update_task_agent(
+    conn: &mut Connection,
+    agent_id: &str,
+    id_or_code: &str,
+    status: &str,
+    hasil: Option<&str>,
+    alasan: Option<&str>,
+) -> Result<TaskTransitionResult, CoreError> {
+    let to = parse_status(status)?;
+    with_immediate_tx(conn, |tx| {
+        let task = fetch_task_by_ref(tx, id_or_code)?;
+        if task.assignee != agent_id {
+            return Err(CoreError::Forbidden("tugas ini bukan milik agent ini".into()));
+        }
+        let from = parse_status(&task.status)?;
+        validate_agent_transition(from, to, alasan)?;
+        let ts = now();
+        let note = alasan.or(hasil);
+        let history = append_history(&task.history, from.as_str(), to.as_str(), agent_id, note);
+        let new_result = hasil.map(|s| s.to_string()).or_else(|| task.result_url.clone());
+        let new_reason = alasan.map(|s| s.to_string()).or_else(|| task.reason.clone());
+        tx.execute(
+            "UPDATE tasks SET status = ?1, result_url = ?2, reason = ?3, history = ?4, updated_at = ?5
+             WHERE id = ?6",
+            params![to.as_str(), new_result, new_reason, history, ts, task.id],
+        )?;
+        let mut linked_decision = None;
+        if to == TaskStatus::MenungguPersetujuan && task.approval_decision_id.is_none() {
+            let question = format!("[Tugas {}] {} — setujui hasil?", task.code, task.title);
+            let options = serde_json::json!(["Setujui", "Tolak / Revisi"]);
+            tx.execute(
+                "INSERT INTO decisions(question, options, author, task_id, created_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![question, options.to_string(), agent_id, task.id, ts],
+            )?;
+            let did = tx.last_insert_rowid();
+            tx.execute(
+                "UPDATE tasks SET approval_decision_id = ?1 WHERE id = ?2",
+                params![did, task.id],
+            )?;
+            linked_decision = Some(serde_json::json!({
+                "type": "decision.created",
+                "id": did,
+                "question": question,
+                "options": options,
+                "author": agent_id,
+                "status": "open",
+                "task_id": task.id,
+            }));
+        }
+        write_audit(
+            tx,
+            agent_id,
+            "task.updated",
+            "task",
+            &task.code,
+            serde_json::json!({"from": from.as_str(), "to": to.as_str(), "hasil": hasil, "alasan": alasan}),
+        )?;
+        Ok(TaskTransitionResult {
+            task: fetch_task_by_ref(tx, &task.code)?,
+            linked_decision,
+        })
+    })
+}
+
+fn finalize_task_owner(
+    tx: &Connection,
+    actor: &str,
+    id_or_code: &str,
+    to: TaskStatus,
+    note_or_reason: Option<&str>,
+    close_linked_decision: bool,
+) -> Result<(TaskRecord, Option<i64>), CoreError> {
+    let task = fetch_task_by_ref(tx, id_or_code)?;
+    if task.status != "menunggu_persetujuan" {
+        return Err(CoreError::Conflict(format!(
+            "tugas berstatus '{}', harus 'menunggu_persetujuan'",
+            task.status
+        )));
+    }
+    let ts = now();
+    let history = append_history(
+        &task.history,
+        "menunggu_persetujuan",
+        to.as_str(),
+        actor,
+        note_or_reason,
+    );
+    let reason = if to == TaskStatus::Ditolak {
+        note_or_reason.map(|s| s.to_string())
+    } else {
+        task.reason.clone()
+    };
+    tx.execute(
+        "UPDATE tasks SET status = ?1, reason = ?2, history = ?3, updated_at = ?4 WHERE id = ?5",
+        params![to.as_str(), reason, history, ts, task.id],
+    )?;
+    let mut resolved_decision_id = None;
+    if close_linked_decision {
+        if let Some(did) = task.approval_decision_id {
+            let chosen_label = if to == TaskStatus::Selesai {
+                "Setujui"
+            } else {
+                "Tolak / Revisi"
+            };
+            let ch = tx.execute(
+                "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
+                 WHERE id = ?4 AND status = 'open'",
+                params![chosen_label, actor, ts, did],
+            )?;
+            if ch > 0 {
+                resolved_decision_id = Some(did);
+            }
+        }
+    }
+    write_audit(
+        tx,
+        actor,
+        if to == TaskStatus::Selesai {
+            "task.approved"
+        } else {
+            "task.rejected"
+        },
+        "task",
+        &task.code,
+        serde_json::json!({"note": note_or_reason}),
+    )?;
+    Ok((fetch_task_by_ref(tx, &task.code)?, resolved_decision_id))
+}
+
+pub fn approve_task_owner(
+    conn: &mut Connection,
+    actor: &str,
+    id_or_code: &str,
+    note: Option<&str>,
+) -> Result<(TaskRecord, Option<i64>), CoreError> {
+    with_immediate_tx(conn, |tx| {
+        finalize_task_owner(tx, actor, id_or_code, TaskStatus::Selesai, note, true)
+    })
+}
+
+pub fn reject_task_owner(
+    conn: &mut Connection,
+    actor: &str,
+    id_or_code: &str,
+    reason: &str,
+) -> Result<(TaskRecord, Option<i64>), CoreError> {
+    if reason.trim().is_empty() {
+        return Err(CoreError::BadRequest("alasan penolakan wajib diisi".into()));
+    }
+    with_immediate_tx(conn, |tx| {
+        finalize_task_owner(tx, actor, id_or_code, TaskStatus::Ditolak, Some(reason), true)
+    })
+}
+
+pub fn choose_decision(
+    conn: &mut Connection,
+    actor: &str,
+    decision_id: i64,
+    choice: &str,
+) -> Result<DecisionChoiceResult, CoreError> {
+    with_immediate_tx(conn, |tx| {
+        let ts = now();
+        let changed = tx.execute(
+            "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
+             WHERE id = ?4 AND status = 'open'",
+            params![choice, actor, ts, decision_id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::Conflict(
+                "keputusan sudah dipilih atau tidak ditemukan".into(),
+            ));
+        }
+        let linked_task_id: Option<i64> = tx
+            .query_row(
+                "SELECT task_id FROM decisions WHERE id = ?1",
+                params![decision_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let mut linked_task = None;
+        if let Some(tid) = linked_task_id {
+            let task = fetch_task_by_ref(tx, &tid.to_string())?;
+            if task.status == "menunggu_persetujuan" {
+                let (to, note) = if choice == "Setujui" {
+                    (TaskStatus::Selesai, Some("Disetujui via Ruang Tim"))
+                } else {
+                    (TaskStatus::Ditolak, Some("Ditolak via Ruang Tim"))
+                };
+                let (updated, _) =
+                    finalize_task_owner(tx, actor, &tid.to_string(), to, note, false)?;
+                linked_task = Some(updated);
+            }
+        }
+        write_audit(
+            tx,
+            actor,
+            "decision.resolved",
+            "decision",
+            &decision_id.to_string(),
+            serde_json::json!({"choice": choice}),
+        )?;
+        Ok(DecisionChoiceResult {
+            decision_event: serde_json::json!({
+                "type": "decision.resolved",
+                "id": decision_id,
+                "chosen": choice,
+                "chosen_by": actor,
+            }),
+            linked_task,
+        })
+    })
+}
+
+pub fn list_tasks(
+    conn: &Connection,
+    status: Option<&str>,
+    assignee: Option<&str>,
+) -> Result<Vec<TaskRecord>, CoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, code, title, detail, created_by, assignee, scope, status,
+                deadline, result_url, reason, history, approval_decision_id, created_at, updated_at
+         FROM tasks
+         WHERE (?1 IS NULL OR status = ?1)
+           AND (?2 IS NULL OR assignee = ?2)
+         ORDER BY id DESC LIMIT 100",
+    )?;
+    let s = status.map(|v| v.trim().to_ascii_lowercase());
+    let a = assignee.map(|v| v.trim().to_ascii_lowercase());
+    let rows = stmt.query_map(params![s, a], row_task)?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+pub fn list_audit(
+    conn: &Connection,
+    limit: i64,
+    actor: Option<&str>,
+) -> Result<Vec<serde_json::Value>, CoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, actor_id, action, target_type, target_id, detail, created_at
+         FROM audit_log
+         WHERE (?1 IS NULL OR actor_id = ?1)
+         ORDER BY id DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![actor, limit.clamp(1, 500)], |row| {
+        let d_raw: String = row.get(5)?;
+        let detail: serde_json::Value = serde_json::from_str(&d_raw).unwrap_or_default();
+        Ok(serde_json::json!({
+            "id": row.get::<_, i64>(0)?,
+            "actor_id": row.get::<_, String>(1)?,
+            "action": row.get::<_, String>(2)?,
+            "target_type": row.get::<_, String>(3)?,
+            "target_id": row.get::<_, String>(4)?,
+            "detail": detail,
+            "created_at": row.get::<_, i64>(6)?,
         }))
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
