@@ -10,6 +10,8 @@
     --text:#f2f2f0; --muted:#9a9aa3; --accent:#3b82f6;
     --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
     --rancang:#f97316;
+    /* Lebar panel Muse, harus sama dengan panel_geometry di Rust. */
+    --panel-w:min(480px,45vw);
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
@@ -17,7 +19,12 @@
     font-family:ui-sans-system,system-ui,"Segoe UI",Roboto,sans-serif;font-size:15px}
   button{font:inherit;cursor:pointer}
   button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .layout{display:grid;grid-template-columns:240px 1fr 300px;height:100dvh}
+  .layout{display:grid;grid-template-columns:240px minmax(0,1fr) 300px;height:100dvh}
+  /* Panel Muse terbuka: ruang tim menyusut ke kiri panel, bukan tertutup
+     panel. Composer dan tombol Kirim tetap utuh kelihatan. Kolom Hub
+     disembunyikan karena tempatnya dipakai panel. */
+  body.panel-open .layout{grid-template-columns:240px minmax(0,1fr);padding-right:var(--panel-w)}
+  body.panel-open aside.right{display:none}
   aside{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto}
   aside.right{border-right:0;border-left:1px solid var(--line)}
   h1{font-size:17px;margin:0 0 4px;letter-spacing:.02em}
@@ -31,20 +38,23 @@
     text-align:left;color:var(--text);min-height:56px}
   .agent:hover{border-color:var(--muted)}
   .agent.active{border-color:var(--agent,var(--accent));background:var(--panel)}
-  .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  /* Garis identitas, bukan titik: titik warna kebaca status online. */
+  .dot{width:4px;height:30px;border-radius:2px;flex:none}
+  .agent .who{min-width:0;flex:1}
+  .agent b,.agent .who span{overflow-wrap:anywhere;line-height:1.35}
   .agent b{display:block;font-size:14px}
   .agent b{color:var(--text)}
   .agent span span{color:var(--muted);font-size:12px}
   .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11px;
     padding:2px 8px;border-radius:999px;display:none}
   .badge.on{display:block}
-  main{display:flex;flex-direction:column;min-width:0}
+  main{display:flex;flex-direction:column;min-width:0;min-height:0}
   .room-head{padding:14px 18px;border-bottom:1px solid var(--line);
     display:flex;align-items:center;gap:10px}
   .room-head b{font-size:16px}
   .conn{margin-left:auto;color:var(--muted);font-size:12px}
   .conn.on{color:var(--sebar)}
-  #messages{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+  #messages{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
   .msg{max-width:720px}
   .msg .meta{font-size:12px;color:var(--muted);margin-bottom:3px}
   .msg .meta b{color:var(--text);font-size:13px}
@@ -61,13 +71,13 @@
   .decision button:hover{border-color:var(--accent)}
   .decision .done{color:var(--muted);font-size:13px}
   .empty{color:var(--muted);text-align:center;margin:auto;max-width:340px;line-height:1.6}
-  .composer{border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
+  .composer{flex:none;border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
   .reply-bar{display:none;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-bottom:8px}
   .reply-bar.on{display:flex}
   .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
   .composer-row{display:flex;gap:8px;align-items:flex-end}
   textarea::placeholder{color:var(--muted);opacity:1}
-  textarea{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
   .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line);
@@ -81,8 +91,8 @@
   .err{color:var(--gaet);font-size:13px;min-height:18px}
   .tabs{display:none}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=48 dari Rust),
-     lebar sama dengan panel: min(420px,45vw), full width di layar sempit. */
-  #panelBar{position:fixed;top:0;right:0;width:min(420px,45vw);height:48px;z-index:50;
+     lebar sama dengan panel (--panel-w), full width di layar sempit. */
+  #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:48px;z-index:50;
     display:flex;align-items:center;gap:6px;padding:0 10px;
     background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
   #panelBar[hidden]{display:none}
@@ -92,7 +102,7 @@
   #panelBar .act{min-width:36px}
   #panelBar button.active{color:var(--text);border-color:var(--agent,var(--accent));font-weight:600}
   #panelBar .act{color:var(--text)}
-  @media (max-width:700px){ #panelBar{width:100vw;border-left:0} }
+  @media (max-width:700px){ #panelBar{width:100vw;border-left:0} body.panel-open .layout{padding-right:0} }
   @media (max-width:860px){
     .layout{grid-template-columns:1fr}
     aside{display:none}
@@ -133,7 +143,7 @@
   </main>
   <aside class="right">
     <h1>Hub Muse</h1>
-    <p class="sub">Pilih agent untuk buka panel Muse-nya</p>
+    <p class="sub">Pilih agent untuk buka panel Muse-nya. Garis warna itu identitas agent, bukan status online.</p>
     <div id="agents"></div>
   </aside>
 </div>
@@ -175,8 +185,8 @@ let lastId = 0, replyTo = null, seen = new Set();
 function renderAgents(){
   $("agents").innerHTML = AGENTS.map(([id,name,role]) =>
     `<button type="button" class="agent" data-agent="${id}" style="--agent:var(--${id})"
-       aria-pressed="false" title="Buka panel Muse ${name}"><span class="dot" style="background:var(--${id})"></span>
-     <span><b>${name}</b><span id="status-${id}">${role}</span></span>
+       aria-pressed="false" title="Buka panel Muse ${name}"><span class="dot" aria-hidden="true" style="background:var(--${id})"></span>
+     <span class="who"><b>${name}</b><span id="status-${id}">${role}</span></span>
      <span class="badge" id="badge-${id}">approve</span></button>`).join("");
 }
 renderAgents();
@@ -201,7 +211,7 @@ function renderPanelSwitch(){
     el.classList.toggle("active", on);
     el.setAttribute("aria-pressed", String(on));
   });
-  // Enam tombol di toolbar 420px: tombol aktif digeser masuk pandangan,
+  // Enam tombol di toolbar panel: tombol aktif digeser masuk pandangan,
   // bukan kepotong di ujung kanan (kasus Rancang paling akhir).
   $("panelSwitch").querySelector(".active")
     ?.scrollIntoView({block:"nearest", inline:"nearest"});
@@ -214,6 +224,7 @@ async function openPanel(agent){
     await invoke("open_panel", { agent });
     activePanel = agent;
     renderPanelSwitch();
+    document.body.classList.add("panel-open");
     $("panelBar").hidden = false;
   } catch (e) { alert("Panel gagal dibuka: " + e); }
 }
@@ -223,6 +234,7 @@ $("panelClose").onclick = async () => {
   try { if (invoke) await invoke("close_panels"); } catch (e) { /* panel sudah mati */ }
   activePanel = null;
   renderPanelSwitch();
+  document.body.classList.remove("panel-open");
   $("panelBar").hidden = true;
 };
 $("panelReload").onclick = async () => {

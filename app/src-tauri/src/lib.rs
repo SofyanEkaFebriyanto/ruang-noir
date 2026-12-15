@@ -11,8 +11,9 @@ fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, Logic
     let width = size.width as f64 / scale;
     let height = size.height as f64 / scale;
     // Layar sempit: panel full width di bawah toolbar.
-    // Layar lebar: panel kanan maks 420px, sama seperti lebar toolbar di CSS.
-    let panel_w = if width < 700.0 { width } else { 420.0_f64.min(width * 0.45) };
+    // Layar lebar: panel kanan maks 480px, sama seperti --panel-w di CSS.
+    // 420px lama terlalu sempit, teks panel Muse kepotong (audit Rancang).
+    let panel_w = if width < 700.0 { width } else { 480.0_f64.min(width * 0.45) };
     Ok((
         LogicalPosition::new(width - panel_w, TOOLBAR_H),
         LogicalSize::new(panel_w, (height - TOOLBAR_H).max(0.0)),
