@@ -178,6 +178,21 @@ pub fn post_message(
             insert_message_with_deliveries(tx, actor, body, reply_to, attachment_id, &label, &deliver)
         }
         Caller::Agent { agent_id } => {
+            if let Some(aid) = attachment_id {
+                let uploaded_by: Option<String> = tx
+                    .query_row(
+                        "SELECT uploaded_by FROM attachments WHERE id = ?1",
+                        params![aid],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(uploader) = uploaded_by else {
+                    return Err(CoreError::NotFound("lampiran tidak ditemukan".into()));
+                };
+                if uploader != *agent_id {
+                    return Err(CoreError::Forbidden("lampiran milik agent lain".into()));
+                }
+            }
             let (label, deliver) = resolve_agent_rest_targets(tx, agent_id, body)?;
             insert_message_with_deliveries(tx, agent_id, body, reply_to, attachment_id, &label, &deliver)
         }
@@ -708,6 +723,19 @@ pub fn choose_decision(
 ) -> Result<DecisionChoiceResult, CoreError> {
     with_immediate_tx(conn, |tx| {
         let ts = now();
+        let linked_task_id: Option<i64> = tx
+            .query_row(
+                "SELECT task_id FROM decisions WHERE id = ?1",
+                params![decision_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if linked_task_id.is_some() && choice != "Setujui" && choice != "Tolak / Revisi" {
+            return Err(CoreError::BadRequest(format!(
+                "pilihan tidak valid untuk keputusan tertaut tugas: {choice}"
+            )));
+        }
         let changed = tx.execute(
             "UPDATE decisions SET chosen = ?1, chosen_by = ?2, chosen_at = ?3, status = 'resolved'
              WHERE id = ?4 AND status = 'open'",
@@ -718,14 +746,6 @@ pub fn choose_decision(
                 "keputusan sudah dipilih atau tidak ditemukan".into(),
             ));
         }
-        let linked_task_id: Option<i64> = tx
-            .query_row(
-                "SELECT task_id FROM decisions WHERE id = ?1",
-                params![decision_id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
         let mut linked_task = None;
         if let Some(tid) = linked_task_id {
             let task = fetch_task_by_ref(tx, &tid.to_string())?;
@@ -864,6 +884,7 @@ pub fn agent_poll(
 
 pub fn set_agent_status(
     conn: &mut Connection,
+    actor: &str,
     agent_id: &str,
     state_str: &str,
     note: Option<&str>,
@@ -876,7 +897,7 @@ pub fn set_agent_status(
         )?;
         write_audit(
             tx,
-            agent_id,
+            actor,
             "agent.status",
             "agent",
             agent_id,

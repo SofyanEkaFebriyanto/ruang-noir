@@ -881,3 +881,127 @@ async fn mcp_session_invalidated_on_token_rotation_and_deactivation() {
     .await;
     assert_eq!(noir_still_ok.status(), 200);
 }
+
+#[tokio::test]
+async fn linked_decision_rejects_noncanonical_choice_without_resolving() {
+    let (base, _dir) = spawn().await;
+    let c = reqwest::Client::new();
+    let t_noir = issue_agent_token(&base, "noir").await;
+    let t_rakit = issue_agent_token(&base, "rakit").await;
+    let sid_noir = mcp_init(&c, &base, &t_noir).await;
+    let sid_rakit = mcp_init(&c, &base, &t_rakit).await;
+
+    // Alur tugas sampai menunggu_persetujuan sehingga decision tertaut terbentuk
+    let mk = mcp_tool(
+        &c, &base, &t_noir, &sid_noir, 1, "buat_tugas",
+        json!({"untuk": "rakit", "judul": "Keputusan tertaut", "detail": "Uji pilihan kanonis", "wilayah": "coding"}),
+    )
+    .await;
+    assert_ne!(mk["result"]["isError"], true);
+    let code = tool_payload(&mk)["code"].as_str().unwrap().to_string();
+    assert_eq!(code, "RK-001");
+
+    let claim = mcp_tool(&c, &base, &t_rakit, &sid_rakit, 2, "ambil_tugas", json!({"id": code})).await;
+    assert_eq!(tool_payload(&claim)["status"], "diambil");
+
+    let working = mcp_tool(
+        &c, &base, &t_rakit, &sid_rakit, 3, "update_tugas",
+        json!({"id": code, "status": "dikerjakan"}),
+    )
+    .await;
+    assert_eq!(tool_payload(&working)["status"], "dikerjakan");
+
+    let waiting = mcp_tool(
+        &c, &base, &t_rakit, &sid_rakit, 4, "update_tugas",
+        json!({"id": code, "status": "menunggu_persetujuan", "hasil": "PR final-fix"}),
+    )
+    .await;
+    let waiting_payload = tool_payload(&waiting);
+    assert_eq!(waiting_payload["status"], "menunggu_persetujuan");
+    let did = waiting_payload["approval_decision_id"].as_i64().unwrap();
+
+    // Pilihan non-kanonis (huruf kecil) pada decision tertaut -> 400 sebelum resolve
+    let bad = c
+        .post(format!("{base}/decisions/{did}/choose"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"choice": "setujui"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+
+    // Decision masih open dan belum ada pilihan tersimpan
+    let poll: Value = c
+        .get(format!("{base}/agent/poll?mode=peek"))
+        .bearer_auth(&t_rakit)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let open_decision = poll["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == did)
+        .unwrap();
+    assert_eq!(open_decision["status"], "open");
+    assert!(open_decision["chosen"].is_null());
+
+    // Tugas masih menunggu_persetujuan
+    let waiting_tasks: Value = c
+        .get(format!("{base}/tasks?status=menunggu_persetujuan&assignee=rakit"))
+        .bearer_auth("admin-secret")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(waiting_tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["code"] == code && t["status"] == "menunggu_persetujuan"));
+
+    // Pilihan kanonis persis "Setujui" tetap diterima dan menyelesaikan tugas
+    let ok = c
+        .post(format!("{base}/decisions/{did}/choose"))
+        .bearer_auth("admin-secret")
+        .json(&json!({"choice": "Setujui"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+
+    let done_tasks: Value = c
+        .get(format!("{base}/tasks?status=selesai&assignee=rakit"))
+        .bearer_auth("admin-secret")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(done_tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["code"] == code && t["status"] == "selesai"));
+
+    let poll_after: Value = c
+        .get(format!("{base}/agent/poll?mode=peek"))
+        .bearer_auth(&t_rakit)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(poll_after["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == did && d["status"] == "resolved" && d["chosen"] == "Setujui"));
+}

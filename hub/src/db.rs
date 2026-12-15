@@ -144,6 +144,24 @@ pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
             rusqlite::params![id, name, role, color, agent_type, scopes, prefix, interval],
         )?;
     }
+
+    // Backfill satu kali untuk backlog pra-V2: hanya saat message_recipients
+    // masih kosong (startup V2 pertama pada DB lama). DB baru tidak punya
+    // pesan lama; DB yang sudah termigrasi punya baris penerima sehingga
+    // tidak pernah ditimpa/ditambah untuk pesan pasca-V2.
+    let recipient_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM message_recipients", [], |r| r.get(0))?;
+    if recipient_count == 0 {
+        conn.execute(
+            "INSERT OR IGNORE INTO message_recipients(message_id, agent_id, status)
+             SELECT m.id, a.agent_id, 'baru'
+             FROM messages m, agents a
+             WHERE a.agent_type = 'agent'
+               AND m.id > COALESCE(
+                     (SELECT o.last_message_id FROM offsets o WHERE o.agent = a.agent_id), 0)",
+            [],
+        )?;
+    }
     Ok(())
 }
 

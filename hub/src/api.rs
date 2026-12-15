@@ -307,7 +307,7 @@ pub async fn agent_status_handler(
     Json(input): Json<AgentStatusReq>,
 ) -> Result<Json<serde_json::Value>, CoreError> {
     let caller = auth_req(&state, &headers)?;
-    let target = match &caller {
+    let (target, actor) = match &caller {
         Caller::Agent { agent_id } => {
             if let Some(req_agent) = input.agent.as_deref() {
                 if !req_agent.eq_ignore_ascii_case(agent_id) {
@@ -316,17 +316,20 @@ pub async fn agent_status_handler(
                     ));
                 }
             }
-            agent_id.clone()
+            (agent_id.clone(), agent_id.clone())
         }
-        Caller::Owner { .. } => input
-            .agent
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| CoreError::BadRequest("field 'agent' wajib diisi".into()))?,
+        Caller::Owner { actor, .. } => (
+            input
+                .agent
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| CoreError::BadRequest("field 'agent' wajib diisi".into()))?,
+            actor.clone(),
+        ),
     };
     let value = {
         let mut db = state.db.lock().unwrap();
-        set_agent_status(&mut db, &target, &input.state, input.note.as_deref())?
+        set_agent_status(&mut db, &actor, &target, &input.state, input.note.as_deref())?
     };
     emit(&state, value.clone());
     Ok(Json(value))
