@@ -129,7 +129,10 @@ class UiAppV2Tests(unittest.TestCase):
         assert label.strip() == "Tugas", label
 
     def _open_board(self):
-        self.page.click("#navBoardBtn")
+        if self.page.is_visible("#navBoardBtn"):
+            self.page.click("#navBoardBtn")
+        else:
+            self.page.click("[data-tab-btn='tooling']")
         self.page.wait_for_selector("#boardView:not([hidden])")
 
     def test_board_lists_tasks_and_badge(self):
@@ -171,6 +174,41 @@ class UiAppV2Tests(unittest.TestCase):
         self.server.state["fail_tasks"] = False
         self.page.click("#retryTasksBtn")
         self.page.wait_for_selector(".task-card")
+
+    def test_detail_shows_meta_history_and_audit(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click("#statusChips button[data-value='menunggu_persetujuan']")
+        self.page.wait_for_selector(".task-card")
+        self.page.click(".task-card")
+        self.page.wait_for_selector("#taskDetail .task-title")
+        text = self.page.text_content("#taskDetail")
+        assert "Selesaikan API" in text and "RK-002" in text
+        assert "rakit" in text.lower() or "Rakit" in text
+        assert "Keputusan terkait" in text and "#7" in text
+        assert "menunggu_persetujuan" in text or "Menunggu persetujuan" in text
+        assert "task.approved" in text
+        assert "task.scope_rejected" not in text
+        assert "https://example.com/hasil" in text
+        assert "dikerjakan" in text  # entri riwayat
+
+    def test_detail_result_link_and_approval_line(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click("#statusChips button[data-value='menunggu_persetujuan']")
+        self.page.wait_for_selector(".task-card")
+        self.page.click(".task-card")
+        self.page.wait_for_selector("#taskDetail a[href='https://example.com/hasil']")
+
+    def test_back_button_mobile_returns_to_list(self):
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click(".task-card")
+        self.page.wait_for_selector("#taskDetailWrap:not([hidden])")
+        self.page.click("#backToListBtn")
+        self.page.wait_for_selector("#taskList:not([hidden])")
+        assert self.page.is_hidden("#taskDetailWrap")
 
 if __name__ == "__main__":
     unittest.main()
