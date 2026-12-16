@@ -34,6 +34,16 @@ fn ensure_column(conn: &Connection, table: &str, col: &str, ddl: &str) -> rusqli
 }
 
 pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
+    // Bedakan DB pra-V2 dari DB V2 sebelum tabel dibuat: DB lama belum
+    // punya message_recipients, DB V2 (termasuk yang baru) sudah punya
+    // setelah startup pertama. Penanda ini yang menentukan backfill,
+    // bukan kosongnya tabel penerima.
+    let had_recipients_table: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                       WHERE type = 'table' AND name = 'message_recipients')",
+        [],
+        |r| r.get(0),
+    )?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,7 +130,10 @@ pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
             target_type TEXT NOT NULL,
             target_id TEXT NOT NULL,
             detail TEXT NOT NULL DEFAULT '{}',
-            created_at INTEGER NOT NULL);",
+            created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS meta(
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL);",
     )?;
 
     ensure_column(conn, "messages", "recipients", "recipients TEXT NOT NULL DEFAULT '[]'")?;
@@ -145,20 +158,29 @@ pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
 
-    // Backfill satu kali untuk backlog pra-V2: hanya saat message_recipients
-    // masih kosong (startup V2 pertama pada DB lama). DB baru tidak punya
-    // pesan lama; DB yang sudah termigrasi punya baris penerima sehingga
-    // tidak pernah ditimpa/ditambah untuk pesan pasca-V2.
-    let recipient_count: i64 =
-        conn.query_row("SELECT COUNT(*) FROM message_recipients", [], |r| r.get(0))?;
-    if recipient_count == 0 {
+    // Backfill satu kali untuk backlog pra-V2, dijaga marker eksplisit.
+    // Cek COUNT(*)=0 saja tidak cukup: DB V2 yang isinya cuma pesan
+    // owner-only tabel penerimanya tetap kosong, dan restart berikutnya
+    // akan menyiarkan pesan khusus owner itu ke semua agent.
+    let backfill_done: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key = 'backfill_v2_done')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !backfill_done {
+        if !had_recipients_table {
+            conn.execute(
+                "INSERT OR IGNORE INTO message_recipients(message_id, agent_id, status)
+                 SELECT m.id, a.agent_id, 'baru'
+                 FROM messages m, agents a
+                 WHERE a.agent_type = 'agent'
+                   AND m.id > COALESCE(
+                         (SELECT o.last_message_id FROM offsets o WHERE o.agent = a.agent_id), 0)",
+                [],
+            )?;
+        }
         conn.execute(
-            "INSERT OR IGNORE INTO message_recipients(message_id, agent_id, status)
-             SELECT m.id, a.agent_id, 'baru'
-             FROM messages m, agents a
-             WHERE a.agent_type = 'agent'
-               AND m.id > COALESCE(
-                     (SELECT o.last_message_id FROM offsets o WHERE o.agent = a.agent_id), 0)",
+            "INSERT OR IGNORE INTO meta(key, value) VALUES('backfill_v2_done', '1')",
             [],
         )?;
     }
