@@ -157,6 +157,13 @@
   .recipient-chips{padding:10px 18px 0}
   .msg .recipients{font-size:12px;margin-left:8px}
   .msg .recipients .rcpt{font-weight:600}
+  .composer{position:relative}
+  .mention-menu{position:absolute;left:16px;right:16px;bottom:100%;margin:0 0 6px;padding:6px;
+    list-style:none;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;z-index:30}
+  .mention-menu li{padding:0 12px;min-height:44px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}
+  .mention-menu li[aria-selected="true"]{background:var(--panel2)}
+  .mention-menu .mt-id{color:var(--text);font-weight:600}
+  .mention-menu .mt-sub{color:var(--muted);font-size:12px}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
@@ -218,10 +225,11 @@
     <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
+      <ul id="mentionMenu" class="mention-menu" role="listbox" aria-label="Saran mention" hidden></ul>
       <div class="composer-row">
         <button class="attach" id="attachBtn" type="button">Lampiran</button>
         <input type="file" id="fileInput" hidden>
-        <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim"></textarea>
+        <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim" role="combobox" aria-expanded="false" aria-controls="mentionMenu"></textarea>
         <button class="send" id="sendBtn" type="button">Kirim</button>
       </div>
     </div>
@@ -796,8 +804,80 @@ async function send(attachmentId){
   $("replyBar").classList.remove("on");
 }
 
+const mentionState = {open:false, items:[], active:0, start:0};
+const MENTION_ITEMS = [
+  {id:"semua", label:"@semua", sub:"semua agent"},
+  ...AGENTS.map(([id, name, role]) => ({id, label:"@" + id, sub:`${name} · ${role}`})),
+];
+function closeMentionMenu(){
+  mentionState.open = false;
+  $("mentionMenu").hidden = true;
+  $("input").removeAttribute("aria-activedescendant");
+  $("input").setAttribute("aria-expanded", "false");
+}
+function updateMentionMenu(){
+  const ta = $("input");
+  const upto = ta.value.slice(0, ta.selectionStart);
+  const m = upto.match(/@([A-Za-z0-9_-]*)$/);
+  const prev = m ? upto[upto.length - m[0].length - 1] : null;
+  if (!m || (prev && /[A-Za-z0-9]/.test(prev))) { closeMentionMenu(); return; }
+  const q = m[1].toLowerCase();
+  const items = MENTION_ITEMS.filter(it =>
+    it.id.includes(q) || it.label.toLowerCase().includes(q));
+  if (!items.length) { closeMentionMenu(); return; }
+  mentionState.open = true;
+  mentionState.items = items;
+  mentionState.start = ta.selectionStart - m[0].length;
+  mentionState.active = 0;
+  const menu = $("mentionMenu");
+  menu.innerHTML = items.map((it, i) =>
+    `<li id="mention-opt-${it.id}" role="option" aria-selected="${i === 0}">
+       <span class="mt-id" style="color:var(--${it.id === "semua" ? "text" : it.id})">${esc(it.label)}</span>
+       <span class="mt-sub">${esc(it.sub)}</span>
+     </li>`).join("");
+  menu.hidden = false;
+  menu.querySelectorAll("li").forEach((li, i) => {
+    li.addEventListener("mousedown", e => { e.preventDefault(); selectMention(items[i]); });
+  });
+  ta.setAttribute("aria-expanded", "true");
+  ta.setAttribute("aria-controls", "mentionMenu");
+  ta.setAttribute("aria-activedescendant", "mention-opt-" + items[0].id);
+}
+function selectMention(item){
+  const ta = $("input");
+  const before = ta.value.slice(0, mentionState.start);
+  const after = ta.value.slice(ta.selectionStart);
+  ta.value = before + "@" + item.id + " " + after;
+  const caret = before.length + item.id.length + 2;
+  ta.focus();
+  ta.setSelectionRange(caret, caret);
+  closeMentionMenu();
+}
+$("input").addEventListener("input", updateMentionMenu);
+$("input").addEventListener("keydown", e => {
+  if (!mentionState.open) return;
+  const items = mentionState.items;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    mentionState.active = (mentionState.active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    $("mentionMenu").querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === mentionState.active)));
+    $("input").setAttribute("aria-activedescendant", "mention-opt-" + items[mentionState.active].id);
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    selectMention(items[mentionState.active]);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    closeMentionMenu();
+  }
+});
+$("input").addEventListener("blur", () => setTimeout(closeMentionMenu, 120));
+
 $("sendBtn").onclick = () => send().catch(() => alert("Gagal kirim, hub tidak terjangkau."));
 $("input").addEventListener("keydown", e => {
+  if (mentionState.open) return;
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("sendBtn").click(); }
 });
 $("replyCancel").onclick = () => { replyTo = null; $("replyBar").classList.remove("on"); };

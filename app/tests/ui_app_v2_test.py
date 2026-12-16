@@ -322,5 +322,45 @@ class UiAppV2Tests(unittest.TestCase):
         assert sent and "author" not in sent[-1], sent
         assert sent[-1].get("body") == "tes routing"
 
+    def test_autocomplete_opens_and_enter_inserts(self):
+        self.page.click("#input")
+        self.page.type("#input", "halo @ra")
+        self.page.wait_for_selector("#mentionMenu:not([hidden])")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_timeout(100)
+        assert self.page.input_value("#input") == "halo @rakit "
+
+    def test_autocomplete_not_triggered_by_email(self):
+        self.page.click("#input")
+        self.page.type("#input", "sofyan@kon")
+        self.page.wait_for_timeout(200)
+        assert self.page.is_hidden("#mentionMenu")
+
+    def test_autocomplete_arrows_and_tab(self):
+        self.page.click("#input")
+        self.page.type("#input", "@se")
+        self.page.wait_for_selector("#mentionMenu:not([hidden])")
+        opts = [o.text_content() for o in self.page.query_selector_all("#mentionMenu li")]
+        assert any("@sebar" in(o) for o in opts)
+        self.page.keyboard.press("Tab")
+        self.page.wait_for_timeout(100)
+        assert self.page.input_value("#input") == "@semua "
+
+    def test_autocomplete_escape_closes_only_menu(self):
+        self.page.click("#input")
+        self.page.type("#input", "halo @ra")
+        self.page.wait_for_selector("#mentionMenu:not([hidden])")
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_timeout(100)
+        assert self.page.is_hidden("#mentionMenu")
+        assert self.page.input_value("#input") == "halo @ra"
+
+    def test_autocomplete_click_selects(self):
+        self.page.click("#input")
+        self.page.type("#input", "pesan @ku")
+        self.page.wait_for_selector("#mentionMenu li#mention-opt-kulik")
+        self.page.click("#mentionMenu li#mention-opt-kulik")
+        assert self.page.input_value("#input") == "pesan @kulik "
+
 if __name__ == "__main__":
     unittest.main()
