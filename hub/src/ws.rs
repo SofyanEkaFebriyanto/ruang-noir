@@ -41,7 +41,7 @@ async fn ws_session(socket: WebSocket, state: AppState, since: i64) {
     let (mut sender, mut receiver) = socket.split();
     let missed = {
         let db = state.db.lock().unwrap();
-        list_messages_for_owner(&db, since, 500).unwrap_or_default()
+        list_messages_for_owner(&db, since, 500, None).unwrap_or_default()
     };
     for msg in missed {
         let text = serde_json::json!({"type": "message.created", "message": msg}).to_string();

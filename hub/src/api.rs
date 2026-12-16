@@ -1,8 +1,9 @@
 use crate::auth::{authenticate, random_hex, require_admin, require_agent, require_owner, Caller};
 use crate::core::{
-    agent_poll, approve_task_owner, can_access_attachment, choose_decision, create_task,
-    list_agents_public, list_audit, list_messages_for_owner, list_tasks, now, post_message,
-    reject_task_owner, set_agent_status, CoreError, PollMode,
+    ack_messages_for_agent, agent_poll, approve_task_owner, can_access_attachment,
+    choose_decision, create_task, list_agents_public, list_audit, list_messages_for_owner,
+    list_rooms, list_tasks, now, post_message, reject_task_owner, set_agent_status, CoreError,
+    PollMode,
 };
 use crate::tasks::CreateTaskInput;
 use crate::{emit, AppState};
@@ -47,6 +48,7 @@ pub struct PostMessage {
     pub author: Option<String>,
     pub reply_to: Option<i64>,
     pub attachment_id: Option<i64>,
+    pub room: Option<String>,
 }
 
 pub async fn post_message_handler(
@@ -57,7 +59,14 @@ pub async fn post_message_handler(
     let caller = auth_req(&state, &headers)?;
     let msg = {
         let mut db = state.db.lock().unwrap();
-        post_message(&mut db, &caller, &input.body, input.reply_to, input.attachment_id)?
+        post_message(
+            &mut db,
+            &caller,
+            &input.body,
+            input.reply_to,
+            input.attachment_id,
+            input.room.as_deref(),
+        )?
     };
     emit(&state, serde_json::json!({"type": "message.created", "message": msg}));
     Ok(Json(msg))
@@ -67,6 +76,7 @@ pub async fn post_message_handler(
 pub struct ListQuery {
     pub since_id: Option<i64>,
     pub limit: Option<i64>,
+    pub room: Option<String>,
 }
 
 pub async fn list_messages_handler(
@@ -77,8 +87,23 @@ pub async fn list_messages_handler(
     let caller = auth_req(&state, &headers)?;
     require_owner(&caller).map_err(map_auth_err)?;
     let db = state.db.lock().unwrap();
-    let messages = list_messages_for_owner(&db, q.since_id.unwrap_or(0), q.limit.unwrap_or(100))?;
+    let messages = list_messages_for_owner(
+        &db,
+        q.since_id.unwrap_or(0),
+        q.limit.unwrap_or(100),
+        q.room.as_deref(),
+    )?;
     Ok(Json(serde_json::json!({"messages": messages})))
+}
+
+pub async fn list_rooms_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    // Owner dan agent sama-sama boleh melihat daftar topik.
+    let _caller = auth_req(&state, &headers)?;
+    let db = state.db.lock().unwrap();
+    Ok(Json(serde_json::json!({"rooms": list_rooms(&db)?})))
 }
 
 #[derive(Deserialize)]
@@ -269,6 +294,8 @@ pub async fn list_audit_handler(
 pub struct PollQuery {
     pub agent: Option<String>,
     pub mode: Option<String>,
+    pub decision_since_id: Option<i64>,
+    pub room: Option<String>,
 }
 
 pub async fn agent_poll_handler(
@@ -291,7 +318,35 @@ pub async fn agent_poll_handler(
         Some(other) => return Err(CoreError::BadRequest(format!("mode poll tidak valid: {other}"))),
     };
     let mut db = state.db.lock().unwrap();
-    Ok(Json(agent_poll(&mut db, &agent_id, mode)?))
+    Ok(Json(agent_poll(
+        &mut db,
+        &agent_id,
+        mode,
+        q.decision_since_id.unwrap_or(0),
+        q.room.as_deref(),
+    )?))
+}
+
+#[derive(Deserialize)]
+pub struct AckReq {
+    pub message_ids: Vec<i64>,
+}
+
+/// Ack sesudah agent selesai memproses pesan hasil poll mode peek.
+/// Tanpa ack pesan tetap 'baru', jadi crash di tengah tidak menghilangkan pesan.
+pub async fn agent_ack_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<AckReq>,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let caller = auth_req(&state, &headers)?;
+    let agent_id = require_agent(&caller).map_err(map_auth_err)?.to_string();
+    let mut db = state.db.lock().unwrap();
+    Ok(Json(ack_messages_for_agent(
+        &mut db,
+        &agent_id,
+        &input.message_ids,
+    )?))
 }
 
 #[derive(Deserialize)]

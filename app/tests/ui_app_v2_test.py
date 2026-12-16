@@ -67,6 +67,13 @@ class StubHandler(BaseHTTPRequestHandler):
             self._json({"tasks": tasks})
         elif u.path == "/audit":
             self._json({"audit": st["audit"]})
+        elif u.path == "/rooms":
+            rooms = {}
+            for m in st["messages"]:
+                r = m.get("room") or "tim"
+                rooms[r] = rooms.get(r, 0) + 1
+            self._json({"rooms": [{"room": r, "message_count": n,
+                                   "last_message_id": 0} for r, n in rooms.items()]})
         else: self._json({"error": "tidak ditemukan"}, 404)
     def do_POST(self):
         u = urlparse(self.path); st = self.server.state; body = self._body()
@@ -264,8 +271,8 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_selector("#app:not([hidden])")
         self.page.wait_for_selector(".msg")
 
-    def _msg(self, id, author, body, recipients):
-        return {"id": id, "room": "tim", "author": author, "body": body,
+    def _msg(self, id, author, body, recipients, room="tim"):
+        return {"id": id, "room": room, "author": author, "body": body,
                 "reply_to": None, "attachment_id": None,
                 "recipients": recipients, "created_at": 1768000000 + id}
 
@@ -421,6 +428,33 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_function("document.querySelector('#recipientIndicator').textContent.includes('semua agent')")
         self.page.fill("#input", "halo @gaet dan @kulik")
         self.page.wait_for_function("document.querySelector('#recipientIndicator').textContent.includes('@gaet') && document.querySelector('#recipientIndicator').textContent.includes('@kulik')")
+
+    def test_room_chips_filter_messages(self):
+        self._reload_with_messages([
+            self._msg(1, "sofyan", "bahas kantor", ["rakit"], room="kantor-ai"),
+            self._msg(2, "sofyan", "bahas kenfa", ["rakit"], room="kenfa"),
+        ])
+        self.page.wait_for_selector("#roomChips button[data-value='kantor-ai']")
+        self.page.click("#roomChips button[data-value='kantor-ai']")
+        self.page.wait_for_timeout(200)
+        visible = " ".join(el.inner_text() for el in self.page.query_selector_all(".msg") if el.is_visible())
+        assert "bahas kantor" in visible and "bahas kenfa" not in visible, visible
+        assert "kantor-ai" in self.page.text_content("#roomTitle")
+        self.page.click("#roomChips button[data-value='']")
+        self.page.wait_for_timeout(200)
+        visible = " ".join(el.inner_text() for el in self.page.query_selector_all(".msg") if el.is_visible())
+        assert "bahas kantor" in visible and "bahas kenfa" in visible, visible
+
+    def test_new_room_sends_to_that_room(self):
+        self.page.fill("#newRoomInput", "SaaS Katalog WA")
+        self.page.click("#newRoomBtn")
+        self.page.wait_for_selector("#roomChips button[data-value='saas-katalog-wa']")
+        assert "saas-katalog-wa" in self.page.text_content("#roomTitle")
+        self.page.fill("#input", "@rakit mulai topik ini")
+        self.page.click("#sendBtn")
+        self.page.wait_for_timeout(300)
+        sent = self.server.state["posted_messages"]
+        assert sent and sent[-1].get("room") == "saas-katalog-wa", sent
 
 if __name__ == "__main__":
     unittest.main()
