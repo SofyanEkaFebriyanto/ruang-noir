@@ -154,6 +154,9 @@
   .form-error{color:var(--danger);font-size:13px;margin:8px 0 0}
   .ghost-btn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
   .task-actions button:disabled{opacity:.55}
+  .recipient-chips{padding:10px 18px 0}
+  .msg .recipients{font-size:12px;margin-left:8px}
+  .msg .recipients .rcpt{font-weight:600}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
@@ -211,7 +214,8 @@
   <main>
     <div id="roomView">
     <div class="room-head"><h2 class="room-title">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
-    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div></div>
+    <div class="chips recipient-chips" id="recipientChips" role="group" aria-label="Filter penerima pesan"></div>
+    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
       <div class="composer-row">
@@ -651,8 +655,18 @@ function addMessage(m){
   const el = document.createElement("div");
   el.className = "msg";
   const time = new Date(m.created_at * 1000).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"});
+  const recipients = Array.isArray(m.recipients) ? m.recipients : [];
+  el.dataset.recipients = JSON.stringify(recipients);
+  const rcptHtml = recipients.length
+    ? `<span class="recipients">→ ${recipients.map(r => {
+        const label = r === "semua" ? "@semua" : (r === "owner" ? "owner" : "@" + r);
+        const style = AGENTS.some(a => a[0] === r) ? ` style="color:var(--${esc(r)})"` : "";
+        return `<span class="rcpt"${style}>${esc(label)}</span>`;
+      }).join(" ")}</span>`
+    : "";
+  const authorStyle = AGENTS.some(a => a[0] === m.author) ? ` style="color:var(--${esc(m.author)})"` : "";
   el.innerHTML =
-    `<div class="meta"><b>${esc(m.author)}</b> · ${time}</div>` +
+    `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}</div>` +
     (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
     `<div class="body">${esc(m.body)}</div>` +
     (m.attachment_id ? `<a class="att" href="#" data-att="${m.attachment_id}">Unduh lampiran #${m.attachment_id}</a>` : "") +
@@ -676,6 +690,7 @@ function addMessage(m){
   };
   $("messages").appendChild(el);
   $("messages").scrollTop = $("messages").scrollHeight;
+  applyRecipientFilter();
 }
 
 function addDecision(d){
@@ -709,6 +724,34 @@ function resolveDecision(id, chosen){
   el.querySelector(".opts").outerHTML =
     `<div class="done">Dipilih: <b>${esc(chosen)}</b></div>`;
 }
+
+let recipientFilter = "all";
+function renderRecipientChips(){
+  const items = [["all","Semua"],["semua","@semua"],["owner","Owner"],
+                 ...AGENTS.map(([id, name]) => [id, name])];
+  $("recipientChips").innerHTML = items.map(([v, label]) =>
+    `<button type="button" data-value="${v}" aria-pressed="${recipientFilter === v}">${esc(label)}</button>`).join("");
+  $("recipientChips").querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => { recipientFilter = btn.dataset.value; renderRecipientChips(); applyRecipientFilter(); };
+  });
+}
+function applyRecipientFilter(){
+  let visible = 0, total = 0;
+  document.querySelectorAll("#messages .msg").forEach(el => {
+    total++;
+    let rec = [];
+    try { rec = JSON.parse(el.dataset.recipients || "[]"); } catch (e) { rec = []; }
+    const isAgentChip = recipientFilter !== "all" && recipientFilter !== "owner" && recipientFilter !== "semua";
+    const show = recipientFilter === "all"
+      || rec.includes(recipientFilter)
+      || (isAgentChip && rec.includes("semua"));
+    el.hidden = !show;
+    if (show) visible++;
+  });
+  const fe = $("filterEmpty");
+  if (fe) fe.hidden = !(total > 0 && visible === 0);
+}
+renderRecipientChips();
 
 function handleEvent(ev){
   if (ev.type === "task.created" || ev.type === "task.updated" ||
@@ -746,7 +789,7 @@ async function send(attachmentId){
   const body = $("input").value.trim();
   if (!body && !attachmentId) return;
   await api("/messages", { method: "POST", body: JSON.stringify({
-    body: body || "(lampiran)", author: "sofyan",
+    body: body || "(lampiran)",
     reply_to: replyTo, attachment_id: attachmentId || null }) });
   $("input").value = "";
   replyTo = null;

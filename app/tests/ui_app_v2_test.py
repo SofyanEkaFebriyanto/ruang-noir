@@ -258,5 +258,69 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.evaluate("handleEvent({type:'task.updated', task:{code:'RK-001'}})")
         self.page.wait_for_selector(".task-card .status-chip[data-status='diambil']")
 
+    def _reload_with_messages(self, messages):
+        self.server.state["messages"] = messages
+        self.page.goto(self.base + "/")
+        self.page.wait_for_selector("#app:not([hidden])")
+        self.page.wait_for_selector(".msg")
+
+    def _msg(self, id, author, body, recipients):
+        return {"id": id, "room": "tim", "author": author, "body": body,
+                "reply_to": None, "attachment_id": None,
+                "recipients": recipients, "created_at": 1768000000 + id}
+
+    def test_recipient_badges_and_legacy_no_badge(self):
+        self._reload_with_messages([
+            self._msg(1, "sofyan", "untuk rakit", ["rakit"]),
+            self._msg(2, "sofyan", "untuk semua", ["semua"]),
+            self._msg(3, "noir", "laporan ke owner", ["owner"]),
+            self._msg(4, "sofyan", "pesan lama", []),
+        ])
+        text = self.page.text_content("#messages")
+        assert "@rakit" in text and "@semua" in text and "owner" in text
+        badges = self.page.query_selector_all(".msg .recipients")
+        assert len(badges) == 3, len(badges)  # pesan legacy tanpa badge
+
+    def test_filter_agent_includes_broadcast(self):
+        self._reload_with_messages([
+            self._msg(1, "sofyan", "untuk rakit", ["rakit"]),
+            self._msg(2, "sofyan", "untuk semua", ["semua"]),
+            self._msg(3, "noir", "laporan ke owner", ["owner"]),
+        ])
+        self.page.click("#recipientChips button[data-value='rakit']")
+        self.page.wait_for_timeout(200)
+        visible = [el.inner_text() for el in self.page.query_selector_all(".msg") if el.is_visible()]
+        joined = " ".join(visible)
+        assert "untuk rakit" in joined and "untuk semua" in joined
+        assert "laporan ke owner" not in joined
+
+    def test_filter_semua_and_owner(self):
+        self._reload_with_messages([
+            self._msg(1, "sofyan", "broadcast", ["semua"]),
+            self._msg(2, "noir", "ke owner", ["owner"]),
+            self._msg(3, "sofyan", "ke rakit", ["rakit"]),
+        ])
+        self.page.click("#recipientChips button[data-value='semua']")
+        self.page.wait_for_timeout(200)
+        visible = " ".join(el.inner_text() for el in self.page.query_selector_all(".msg") if el.is_visible())
+        assert "broadcast" in visible and "ke rakit" not in visible
+        self.page.click("#recipientChips button[data-value='owner']")
+        self.page.wait_for_timeout(200)
+        visible = " ".join(el.inner_text() for el in self.page.query_selector_all(".msg") if el.is_visible())
+        assert "ke owner" in visible and "broadcast" not in visible
+
+    def test_empty_recipient_filter_state(self):
+        self._reload_with_messages([self._msg(1, "sofyan", "hanya rakit", ["rakit"])])
+        self.page.click("#recipientChips button[data-value='owner']")
+        self.page.wait_for_selector("#filterEmpty:not([hidden])")
+
+    def test_send_body_has_no_author(self):
+        self.page.fill("#input", "tes routing")
+        self.page.click("#sendBtn")
+        self.page.wait_for_timeout(300)
+        sent = self.server.state["posted_messages"]
+        assert sent and "author" not in sent[-1], sent
+        assert sent[-1].get("body") == "tes routing"
+
 if __name__ == "__main__":
     unittest.main()
