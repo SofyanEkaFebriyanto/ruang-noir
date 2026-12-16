@@ -38,6 +38,8 @@
   .nav-item{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);
     padding:9px 10px;border-radius:8px;min-height:44px}
   .nav-item.active{background:var(--panel2)}
+  .nav-item{position:relative}
+  #boardBadge{float:right;margin-left:0}
   /* Nonaktif harus kebaca nonaktif: garis putus-putus plus teks menyusul,
      bukan cuma warna redup yang bisa ketukar teks sekunder biasa. */
   .nav-item[disabled]{color:var(--muted-strong);opacity:1;cursor:not-allowed;
@@ -62,6 +64,7 @@
   .room-head{padding:14px 18px;border-bottom:1px solid var(--line);
     display:flex;align-items:center;gap:10px}
   .room-head b{font-size:16px}
+  .room-title{font-family:var(--serif);font-size:17px;margin:0}
   .conn{margin-left:auto;color:var(--muted);font-size:12px}
   .conn.on{color:var(--sebar)}
   #messages{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
@@ -82,6 +85,28 @@
   .decision .done{color:var(--muted);font-size:13px}
   .empty{color:var(--muted);text-align:center;margin:auto;max-width:340px;line-height:1.6}
   .composer{flex:none;border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
+  #roomView{display:flex;flex-direction:column;min-height:0;flex:1}
+  #boardView{flex:1;min-height:0;overflow:auto;padding:18px}
+  .board-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .board-title{font-family:var(--serif);font-size:20px;margin:0}
+  .board-head-spacer{flex:1}
+  .board-count{color:var(--muted);font-size:13px}
+  #refreshTasksBtn,#retryTasksBtn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{flex:none;background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:44px;font-size:13px}
+  .chips button[aria-pressed="true"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  .board-state{color:var(--muted-strong);text-align:center;margin:auto;max-width:380px;line-height:1.6;padding:24px 8px}
+  .board-stale{color:var(--gaet);font-size:13px;margin:10px 0 0}
+  .board-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start}
+  .task-list{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .task-detail-wrap{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .back-btn{display:none;background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 14px;min-height:44px;margin-bottom:12px}
+  @media (max-width:1099px){
+    .board-split{grid-template-columns:minmax(0,1fr)}
+    body.board-detail-open #taskList{display:none}
+    body.board-detail-open .back-btn{display:block}
+  }
   .reply-bar{display:none;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-bottom:8px}
   .reply-bar.on{display:flex}
   .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
@@ -138,8 +163,6 @@
     aside.right{display:none}
     body[data-tab="approve"] aside.right{display:block;border-left:0}
     body[data-tab="approve"] main{display:none}
-    body[data-tab="tooling"] aside.left{display:block}
-    body[data-tab="tooling"] main{display:none}
     .tabs{display:flex;border-top:1px solid var(--line);background:var(--panel);
       position:fixed;bottom:0;left:0;right:0}
     .tabs button{flex:1;background:none;border:0;color:var(--muted);padding:14px 0;min-height:52px}
@@ -150,15 +173,15 @@
 </head>
 <body data-tab="ruang">
 <div class="layout" id="app" hidden>
-  <aside class="left">
+  <aside class="left" aria-label="Navigasi utama">
     <h1>Ruang Noir</h1>
     <p class="sub">Meja komando tim Muse</p>
-    <button class="nav-item active">Ruang tim</button>
-    <button class="nav-item" disabled>Tooling, menyusul</button>
-    <button class="nav-item" disabled>Conversation, menyusul</button>
+    <button class="nav-item active" id="navRoomBtn" type="button">Ruang tim</button>
+    <button class="nav-item" id="navBoardBtn" type="button">Papan tugas <span class="badge" id="boardBadge">0</span></button>
   </aside>
   <main>
-    <div class="room-head"><b>Ruang tim</b><span class="conn" id="conn">menghubungkan</span></div>
+    <div id="roomView">
+    <div class="room-head"><h2 class="room-title">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
     <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
@@ -169,16 +192,41 @@
         <button class="send" id="sendBtn" type="button">Kirim</button>
       </div>
     </div>
+    </div>
+    <section id="boardView" hidden aria-label="Papan tugas">
+      <div class="board-head">
+        <h2 class="board-title">Papan tugas</h2>
+        <span id="boardCount" class="board-count"></span>
+        <span class="board-head-spacer"></span>
+        <button id="refreshTasksBtn" type="button">Refresh</button>
+      </div>
+      <div class="chips" id="statusChips" role="group" aria-label="Filter status tugas"></div>
+      <div class="chips" id="assigneeChips" role="group" aria-label="Filter agent"></div>
+      <p id="boardLoading" class="board-state" hidden>Memuat tugas…</p>
+      <div id="boardError" class="board-state" hidden>
+        <p id="boardErrorText">Hub tidak terjangkau.</p>
+        <button id="retryTasksBtn" type="button">Coba lagi</button>
+      </div>
+      <p id="boardEmpty" class="board-state" hidden></p>
+      <div id="boardSplit" class="board-split">
+        <div id="taskList" class="task-list" role="list" aria-label="Daftar tugas"></div>
+        <div id="taskDetailWrap" class="task-detail-wrap" hidden>
+          <button id="backToListBtn" type="button" class="back-btn">Kembali ke daftar</button>
+          <div id="taskDetail"></div>
+        </div>
+      </div>
+      <p id="boardStaleError" class="board-stale" hidden></p>
+    </section>
   </main>
   <aside class="right">
-    <h1>Hub Muse</h1>
+    <h2>Hub Muse</h2>
     <p class="sub">Pilih agent untuk buka panel Muse-nya. Garis warna itu identitas agent, bukan status online.</p>
     <div id="agents"></div>
   </aside>
 </div>
 
 <div class="pairing" id="pairing" hidden>
-  <h1>Sambungkan perangkat</h1>
+  <h2>Sambungkan perangkat</h2>
   <p class="sub">Masukkan alamat hub dan kode pairing sekali pakai dari hub.</p>
   <label>Alamat hub<input id="hubUrl" placeholder="https://hub.contoh.id"></label>
   <label>Kode pairing<input id="pairCode" placeholder="kode 12 karakter" autocomplete="off"></label>
@@ -192,8 +240,8 @@
   <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim" aria-label="Tutup panel">✕</button>
 </div>
 
-<nav class="tabs">
-  <button data-tab-btn="tooling" type="button">Tooling</button>
+<nav class="tabs" aria-label="Navigasi mobile">
+  <button data-tab-btn="tooling" type="button">Tugas</button>
   <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
   <button data-tab-btn="approve" type="button">Approve</button>
 </nav>
@@ -280,11 +328,29 @@ document.querySelectorAll("[data-agent]").forEach(el => {
   el.onclick = () => openPanel(el.dataset.agent);
 });
 
+let currentView = "room";
+function setTab(tab){
+  document.body.dataset.tab = tab;
+  document.querySelectorAll("[data-tab-btn]").forEach(b =>
+    b.classList.toggle("active", b.dataset.tabBtn === tab));
+}
+function showView(name){
+  currentView = name;
+  $("roomView").hidden = name !== "room";
+  $("boardView").hidden = name !== "board";
+  $("navRoomBtn").classList.toggle("active", name === "room");
+  $("navBoardBtn").classList.toggle("active", name === "board");
+  if (name === "board") setTab("tooling");
+  else if (document.body.dataset.tab === "tooling") setTab("ruang");
+}
+$("navRoomBtn").onclick = () => showView("room");
+$("navBoardBtn").onclick = () => showView("board");
 document.querySelectorAll("[data-tab-btn]").forEach(btn => {
   btn.onclick = () => {
-    document.body.dataset.tab = btn.dataset.tabBtn;
-    document.querySelectorAll("[data-tab-btn]").forEach(b =>
-      b.classList.toggle("active", b === btn));
+    const t = btn.dataset.tabBtn;
+    if (t === "tooling") showView("board");
+    else if (t === "ruang") { showView("room"); setTab("ruang"); }
+    else setTab(t);
   };
 });
 

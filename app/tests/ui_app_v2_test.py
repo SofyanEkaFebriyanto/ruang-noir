@@ -1,0 +1,132 @@
+import json, pathlib, threading, unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+from playwright.sync_api import sync_playwright
+
+INDEX = pathlib.Path(__file__).resolve().parent.parent / "ui" / "index.html"
+
+def sample_task(code, title, assignee, status, **kw):
+    t = {"id": abs(hash(code)) % 10000, "code": code, "title": title,
+         "detail": "Detail " + code, "created_by": "sofyan", "assignee": assignee,
+         "scope": "coding", "status": status, "deadline": None,
+         "result_url": None, "reason": None, "history": [],
+         "approval_decision_id": None, "created_at": 1768000000,
+         "updated_at": 1768100000}
+    t.update(kw); return t
+
+def default_state():
+    return {
+        "messages": [{"id": 1, "room": "tim", "author": "sofyan",
+                      "body": "Halo tim", "reply_to": None, "attachment_id": None,
+                      "recipients": [], "created_at": 1768000000}],
+        "tasks": [
+            sample_task("RK-001", "Perbaiki login", "rakit", "baru"),
+            sample_task("RK-002", "Selesaikan API", "rakit", "menunggu_persetujuan",
+                        result_url="https://example.com/hasil",
+                        approval_decision_id=7,
+                        history=[{"from": "diambil", "to": "dikerjakan", "by": "rakit", "at": 1768050000},
+                                 {"from": "dikerjakan", "to": "menunggu_persetujuan", "by": "rakit", "at": 1768060000, "note": "selesai"}]),
+            sample_task("GT-001", "Copy landing", "gaet", "dikerjakan"),
+            sample_task("NR-001", "Ringkasan harian", "noir", "selesai"),
+        ],
+        "audit": [
+            {"id": 3, "actor_id": "sofyan", "action": "task.approved", "target_type": "task",
+             "target_id": "RK-002", "detail": {}, "created_at": 1768070000},
+            {"id": 2, "actor_id": "noir", "action": "task.scope_rejected", "target_type": "task",
+             "target_id": "RK-001", "detail": {}, "created_at": 1768065000},
+            {"id": 1, "actor_id": "sofyan", "action": "agent.token_rotated", "target_type": "agent",
+             "target_id": "rakit", "detail": {}, "created_at": 1768055000},
+        ],
+        "posted_messages": [], "approvals": [], "rejects": [],
+        "fail_tasks": False, "approve_conflict": False,
+    }
+
+class StubHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+    def do_GET(self):
+        u = urlparse(self.path); q = parse_qs(u.query); st = self.server.state
+        if u.path == "/":
+            body = INDEX.read_bytes()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/messages":
+            since = int(q.get("since_id", ["0"])[0])
+            self._json({"messages": [m for m in st["messages"] if m["id"] > since]})
+        elif u.path == "/tasks":
+            if st["fail_tasks"]: return self._json({"error": "stub gagal"}, 500)
+            tasks = st["tasks"]
+            if q.get("status"): tasks = [t for t in tasks if t["status"] == q["status"][0]]
+            if q.get("assignee"): tasks = [t for t in tasks if t["assignee"] == q["assignee"][0]]
+            self._json({"tasks": tasks})
+        elif u.path == "/audit":
+            self._json({"audit": st["audit"]})
+        else: self._json({"error": "tidak ditemukan"}, 404)
+    def do_POST(self):
+        u = urlparse(self.path); st = self.server.state; body = self._body()
+        if u.path == "/messages":
+            st["posted_messages"].append(body); return self._json({"id": 999})
+        parts = u.path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "tasks":
+            task = next((t for t in st["tasks"] if t["code"] == parts[1]), None)
+            if task is None: return self._json({"error": "tugas tidak ditemukan"}, 404)
+            if parts[2] == "approve":
+                if st["approve_conflict"]: return self._json({"error": "konflik"}, 409)
+                if task["status"] != "menunggu_persetujuan":
+                    return self._json({"error": "status tidak menunggu"}, 409)
+                task["status"] = "selesai"; st["approvals"].append(task["code"])
+                return self._json(task)
+            if parts[2] == "reject":
+                if not (body.get("reason") or "").strip():
+                    return self._json({"error": "alasan wajib"}, 400)
+                task["status"] = "ditolak"; task["reason"] = body["reason"]
+                st["rejects"].append({"code": task["code"], "reason": body["reason"]})
+                return self._json(task)
+        if len(parts) == 3 and parts[0] == "decisions" and parts[2] == "choose":
+            return self._json({"id": int(parts[1]), "status": "resolved"})
+        return self._json({"error": "tidak ditemukan"}, 404)
+
+class UiAppV2Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.browser = sync_playwright().start().chromium.launch()
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close(); cls.server.shutdown()
+    def setUp(self):
+        self.server.state = default_state()
+        self.ctx = self.browser.new_context(viewport={"width": 1280, "height": 800})
+        self.ctx.add_init_script(f"localStorage.setItem('rn_hub', {self.base!r}); localStorage.setItem('rn_token', 'test-token')")
+        self.page = self.ctx.new_page()
+        self.ws_errors = []
+        self.page.on("console", lambda msg: self.ws_errors.append(msg.text) if "WebSocket" in msg.text else None)
+        self.page.goto(self.base + "/")
+        self.page.wait_for_selector("#app:not([hidden])")
+    def tearDown(self): self.ctx.close()
+
+    def test_nav_switches_views_desktop(self):
+        self.page.click("#navBoardBtn")
+        self.page.wait_for_selector("#boardView:not([hidden])")
+        assert self.page.is_hidden("#roomView")
+        self.page.click("#navRoomBtn")
+        self.page.wait_for_selector("#roomView:not([hidden])")
+        assert self.page.is_hidden("#boardView")
+
+    def test_mobile_tab_tugas_shows_board(self):
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        self.page.click("[data-tab-btn='tooling']")
+        self.page.wait_for_selector("#boardView:not([hidden])")
+        label = self.page.text_content("[data-tab-btn='tooling']")
+        assert label.strip() == "Tugas", label
+
+if __name__ == "__main__":
+    unittest.main()
