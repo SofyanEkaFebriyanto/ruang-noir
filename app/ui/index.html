@@ -125,6 +125,17 @@
     padding:13px;font-weight:600;min-height:48px}
   .err{color:var(--danger);font-size:13px;min-height:18px}
   .tabs{display:none}
+  .task-card{display:block;width:100%;text-align:left;background:var(--panel);color:var(--text);
+    border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:44px}
+  .task-card:hover{border-color:var(--line-strong)}
+  .task-card.waiting{border-color:var(--accent)}
+  .task-card .code{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
+  .task-card .title{display:block;margin:4px 0 8px;overflow-wrap:anywhere}
+  .task-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .status-chip{border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted-strong)}
+  .status-chip[data-status="menunggu_persetujuan"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  .task-card .assignee{font-size:13px;font-weight:600}
+  .task-card .updated{color:var(--muted);font-size:12px;margin-left:auto}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
@@ -342,6 +353,7 @@ function showView(name){
   $("navBoardBtn").classList.toggle("active", name === "board");
   if (name === "board") setTab("tooling");
   else if (document.body.dataset.tab === "tooling") setTab("ruang");
+  if (name === "board" && !boardState.loaded) loadTasks(true);
 }
 $("navRoomBtn").onclick = () => showView("room");
 $("navBoardBtn").onclick = () => showView("board");
@@ -353,6 +365,117 @@ document.querySelectorAll("[data-tab-btn]").forEach(btn => {
     else setTab(t);
   };
 });
+
+const STATUS_LABELS = {baru:"Baru", diambil:"Diambil", dikerjakan:"Dikerjakan",
+  menunggu_persetujuan:"Menunggu persetujuan", selesai:"Selesai", terblokir:"Terblokir", ditolak:"Ditolak"};
+const boardState = {status:"", assignee:"", tasks:[], selectedCode:null, lastCode:null, loaded:false};
+function agentDisplayName(id){
+  if (id === "sofyan") return "Sofyan";
+  const a = AGENTS.find(x => x[0] === id);
+  return a ? a[1] : id;
+}
+function fmtTime(ts){
+  return new Date(ts * 1000).toLocaleString("id-ID",
+    {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
+}
+function renderBoardChips(){
+  const mk = (container, items, current, key) => {
+    container.innerHTML = items.map(([v, label]) =>
+      `<button type="button" data-value="${v}" aria-pressed="${current === v}">${esc(label)}</button>`).join("");
+    container.querySelectorAll("button").forEach(btn => {
+      btn.onclick = () => {
+        boardState[key] = btn.dataset.value;
+        boardState.selectedCode = null;
+        $("taskDetailWrap").hidden = true;
+        document.body.classList.remove("board-detail-open");
+        renderBoardChips();
+        loadTasks(true);
+      };
+    });
+  };
+  mk($("statusChips"),
+     [["","Semua"],["baru","Baru"],["diambil","Diambil"],["dikerjakan","Dikerjakan"],
+      ["menunggu_persetujuan","Menunggu persetujuan"],["selesai","Selesai"],
+      ["terblokir","Terblokir"],["ditolak","Ditolak"]],
+     boardState.status, "status");
+  mk($("assigneeChips"),
+     [["","Semua agent"], ...AGENTS.map(([id, name]) => [id, name])],
+     boardState.assignee, "assignee");
+}
+function renderTaskList(){
+  const list = $("taskList");
+  if (!boardState.tasks.length) {
+    list.innerHTML = "";
+    const filterLabel = boardState.status
+      ? `status ${(STATUS_LABELS[boardState.status] || boardState.status).toLowerCase()}`
+      : (boardState.assignee ? `agent ${agentDisplayName(boardState.assignee)}` : "");
+    $("boardEmpty").textContent = filterLabel
+      ? `Tidak ada tugas dengan ${filterLabel}. Ubah filter status atau agent, atau buat tugas lewat Ruang tim.`
+      : `Belum ada tugas. Buat tugas pertama lewat Ruang tim dengan menyebut agent, misalnya @rakit.`;
+    $("boardEmpty").hidden = false;
+    $("boardCount").textContent = "";
+    return;
+  }
+  $("boardEmpty").hidden = true;
+  $("boardCount").textContent = `${boardState.tasks.length} tugas`;
+  list.innerHTML = boardState.tasks.map(t => `
+    <div role="listitem">
+    <button type="button" class="task-card${t.status === "menunggu_persetujuan" ? " waiting" : ""}"
+      data-code="${esc(t.code)}" aria-label="${esc(t.code)} ${esc(t.title)}">
+      <span class="code">${esc(t.code)}</span>
+      <span class="title">${esc(t.title)}</span>
+      <span class="row">
+        <span class="status-chip" data-status="${esc(t.status)}">${esc(STATUS_LABELS[t.status] || t.status)}</span>
+        <span class="assignee" style="color:var(--${esc(t.assignee)})">${esc(agentDisplayName(t.assignee))}</span>
+        <span class="updated">${esc(fmtTime(t.updated_at))}</span>
+      </span>
+    </button>
+    </div>`).join("");
+  list.querySelectorAll(".task-card").forEach(card => {
+    card.onclick = () => selectTask(card.dataset.code);
+  });
+}
+async function updateBoardBadge(){
+  try {
+    const data = await api("/tasks?status=menunggu_persetujuan");
+    const n = (data.tasks || []).length;
+    const badge = $("boardBadge");
+    badge.textContent = n;
+    badge.classList.toggle("on", n > 0);
+  } catch (e) { /* badge tetap apa adanya */ }
+}
+async function loadTasks(initial = false){
+  const firstLoad = initial || !boardState.loaded;
+  if (firstLoad) { $("boardLoading").hidden = false; $("boardError").hidden = true; }
+  const q = new URLSearchParams();
+  if (boardState.status) q.set("status", boardState.status);
+  if (boardState.assignee) q.set("assignee", boardState.assignee);
+  try {
+    const data = await api("/tasks?" + q.toString());
+    boardState.tasks = data.tasks || [];
+    boardState.loaded = true;
+    $("boardLoading").hidden = true;
+    $("boardError").hidden = true;
+    $("boardStaleError").hidden = true;
+    renderTaskList();
+    updateBoardBadge();
+  } catch (e) {
+    $("boardLoading").hidden = true;
+    if (!boardState.loaded) {
+      $("boardErrorText").textContent = "Hub tidak terjangkau. Periksa koneksi lalu coba lagi.";
+      $("boardError").hidden = false;
+    } else {
+      $("boardStaleError").textContent = "Gagal memuat ulang tugas. Menampilkan data terakhir.";
+      $("boardStaleError").hidden = false;
+    }
+  }
+}
+function selectTask(code){
+  boardState.selectedCode = code;
+}
+renderBoardChips();
+$("refreshTasksBtn").onclick = () => loadTasks(false);
+$("retryTasksBtn").onclick = () => loadTasks(true);
 
 async function api(path, opts = {}){
   const res = await fetch(store.hub + path, {

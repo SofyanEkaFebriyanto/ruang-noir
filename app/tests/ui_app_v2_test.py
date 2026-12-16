@@ -128,5 +128,49 @@ class UiAppV2Tests(unittest.TestCase):
         label = self.page.text_content("[data-tab-btn='tooling']")
         assert label.strip() == "Tugas", label
 
+    def _open_board(self):
+        self.page.click("#navBoardBtn")
+        self.page.wait_for_selector("#boardView:not([hidden])")
+
+    def test_board_lists_tasks_and_badge(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        cards = self.page.query_selector_all(".task-card")
+        assert len(cards) == 4, len(cards)
+        assert "RK-002" in cards[1].inner_text()
+        badge = self.page.text_content("#boardBadge")
+        assert badge.strip() == "1", badge
+
+    def test_status_chip_filters_server_side(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click("#statusChips button[data-value='menunggu_persetujuan']")
+        self.page.wait_for_selector(".task-card")
+        self.page.wait_for_timeout(300)
+        cards = self.page.query_selector_all(".task-card")
+        assert len(cards) == 1 and "RK-002" in cards[0].inner_text(), [c.inner_text() for c in cards]
+
+    def test_assignee_chip_filters(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click("#assigneeChips button[data-value='gaet']")
+        self.page.wait_for_timeout(300)
+        cards = self.page.query_selector_all(".task-card")
+        assert len(cards) == 1 and "GT-001" in cards[0].inner_text()
+
+    def test_empty_filter_state(self):
+        self._open_board()
+        self.page.click("#statusChips button[data-value='ditolak']")
+        self.page.wait_for_selector("#boardEmpty:not([hidden])")
+        assert "ditolak" in self.page.text_content("#boardEmpty").lower()
+
+    def test_initial_load_error_state(self):
+        self.server.state["fail_tasks"] = True
+        self._open_board()
+        self.page.wait_for_selector("#boardError:not([hidden])")
+        self.server.state["fail_tasks"] = False
+        self.page.click("#retryTasksBtn")
+        self.page.wait_for_selector(".task-card")
+
 if __name__ == "__main__":
     unittest.main()
