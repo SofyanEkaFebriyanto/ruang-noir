@@ -127,8 +127,30 @@ fn fetch_message_by_id(conn: &Connection, id: i64) -> Result<ChatMessage, CoreEr
     .map_err(CoreError::from)
 }
 
+/// Normalisasi nama room/topik: slug huruf kecil, angka, dan tanda hubung.
+/// Kosong berarti room bawaan 'tim'. Room dibuat implisit oleh pesan pertama.
+pub fn normalize_room(room: Option<&str>) -> Result<String, CoreError> {
+    let raw = room.unwrap_or("").trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return Ok("tim".to_string());
+    }
+    let valid = raw.len() <= 40
+        && !raw.starts_with('-')
+        && !raw.ends_with('-')
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !valid {
+        return Err(CoreError::BadRequest(format!(
+            "room tidak valid: '{raw}' (pakai huruf kecil, angka, tanda hubung, maks 40)"
+        )));
+    }
+    Ok(raw)
+}
+
 fn insert_message_with_deliveries(
     conn: &Connection,
+    room: &str,
     author: &str,
     body: &str,
     reply_to: Option<i64>,
@@ -140,8 +162,8 @@ fn insert_message_with_deliveries(
     let rec_json = serde_json::to_string(recipients_label).unwrap_or_else(|_| "[]".into());
     conn.execute(
         "INSERT INTO messages(room, author, body, reply_to, attachment_id, recipients, created_at)
-         VALUES('tim', ?1, ?2, ?3, ?4, ?5, ?6)",
-        params![author, body, reply_to, attachment_id, rec_json, ts],
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![room, author, body, reply_to, attachment_id, rec_json, ts],
     )?;
     let id = conn.last_insert_rowid();
     for target in deliver_to {
@@ -168,14 +190,16 @@ pub fn post_message(
     body: &str,
     reply_to: Option<i64>,
     attachment_id: Option<i64>,
+    room: Option<&str>,
 ) -> Result<ChatMessage, CoreError> {
     if body.trim().is_empty() && attachment_id.is_none() {
         return Err(CoreError::BadRequest("isi pesan tidak boleh kosong".into()));
     }
+    let room = normalize_room(room)?;
     with_immediate_tx(conn, |tx| match caller {
         Caller::Owner { actor, .. } => {
             let (label, deliver) = resolve_owner_message_targets(tx, body)?;
-            insert_message_with_deliveries(tx, actor, body, reply_to, attachment_id, &label, &deliver)
+            insert_message_with_deliveries(tx, &room, actor, body, reply_to, attachment_id, &label, &deliver)
         }
         Caller::Agent { agent_id } => {
             if let Some(aid) = attachment_id {
@@ -194,7 +218,7 @@ pub fn post_message(
                 }
             }
             let (label, deliver) = resolve_agent_rest_targets(tx, agent_id, body)?;
-            insert_message_with_deliveries(tx, agent_id, body, reply_to, attachment_id, &label, &deliver)
+            insert_message_with_deliveries(tx, &room, agent_id, body, reply_to, attachment_id, &label, &deliver)
         }
     })
 }
@@ -205,22 +229,25 @@ pub fn send_agent_message(
     ke: TargetInput,
     isi: &str,
     reply_to: Option<i64>,
+    room: Option<&str>,
 ) -> Result<ChatMessage, CoreError> {
     if isi.trim().is_empty() {
         return Err(CoreError::BadRequest("isi pesan tidak boleh kosong".into()));
     }
+    let room = normalize_room(room)?;
     with_immediate_tx(conn, |tx| {
         let delivery = resolve_agent_kirim_targets(tx, sender, ke)?;
         match delivery {
             ResolvedDelivery::OwnerOnly => {
                 let label = vec!["owner".to_string()];
-                insert_message_with_deliveries(tx, sender, isi, reply_to, None, &label, &[])
+                insert_message_with_deliveries(tx, &room, sender, isi, reply_to, None, &label, &[])
             }
             ResolvedDelivery::Agents {
                 recipients_label,
                 deliver_to,
             } => insert_message_with_deliveries(
                 tx,
+                &room,
                 sender,
                 isi,
                 reply_to,
@@ -235,25 +262,32 @@ pub fn send_agent_message(
 pub fn peek_new_messages_for_agent(
     conn: &Connection,
     agent_id: &str,
+    room: Option<&str>,
 ) -> Result<Vec<ChatMessage>, CoreError> {
+    let room_filter = match room {
+        Some(r) => Some(normalize_room(Some(r))?),
+        None => None,
+    };
     let mut stmt = conn.prepare(
         "SELECT m.id, m.room, m.author, m.body, m.reply_to, m.attachment_id, m.recipients, m.created_at
          FROM messages m
          JOIN message_recipients mr ON mr.message_id = m.id
          WHERE mr.agent_id = ?1 AND mr.status = 'baru'
+           AND (?2 IS NULL OR m.room = ?2)
          ORDER BY m.id ASC
          LIMIT 100",
     )?;
-    let rows = stmt.query_map(params![agent_id], row_message)?;
+    let rows = stmt.query_map(params![agent_id, room_filter], row_message)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
 pub fn consume_new_messages_for_agent(
     conn: &mut Connection,
     agent_id: &str,
+    room: Option<&str>,
 ) -> Result<Vec<ChatMessage>, CoreError> {
     with_immediate_tx(conn, |tx| {
-        let msgs = peek_new_messages_for_agent(tx, agent_id)?;
+        let msgs = peek_new_messages_for_agent(tx, agent_id, room)?;
         if !msgs.is_empty() {
             let ts = now();
             for m in &msgs {
@@ -278,17 +312,94 @@ pub fn consume_new_messages_for_agent(
     })
 }
 
+/// Ack eksplisit sesudah agent selesai memproses pesan hasil peek.
+/// Hanya baris penerima milik agent ini yang berubah; id asing atau yang
+/// sudah dibaca diabaikan, jadi ack aman diulang (idempoten). Inilah yang
+/// membuat crash di tengah proses tidak menghilangkan pesan: tanpa ack,
+/// pesan tetap 'baru' dan muncul lagi di poll berikutnya.
+pub fn ack_messages_for_agent(
+    conn: &mut Connection,
+    agent_id: &str,
+    message_ids: &[i64],
+) -> Result<serde_json::Value, CoreError> {
+    if message_ids.len() > 500 {
+        return Err(CoreError::BadRequest(
+            "message_ids maksimal 500 per ack".into(),
+        ));
+    }
+    with_immediate_tx(conn, |tx| {
+        let ts = now();
+        let mut acked: Vec<i64> = Vec::new();
+        for id in message_ids {
+            let changed = tx.execute(
+                "UPDATE message_recipients
+                 SET status = 'dibaca', read_at = ?1
+                 WHERE message_id = ?2 AND agent_id = ?3 AND status = 'baru'",
+                params![ts, id, agent_id],
+            )?;
+            if changed > 0 {
+                acked.push(*id);
+            }
+        }
+        if !acked.is_empty() {
+            write_audit(
+                tx,
+                agent_id,
+                "messages.acked",
+                "agent",
+                agent_id,
+                serde_json::json!({"count": acked.len(), "message_ids": acked}),
+            )?;
+        }
+        Ok(serde_json::json!({
+            "agent_id": agent_id,
+            "acked": acked.len(),
+            "message_ids": acked,
+        }))
+    })
+}
+
 pub fn list_messages_for_owner(
     conn: &Connection,
     since_id: i64,
     limit: i64,
+    room: Option<&str>,
 ) -> Result<Vec<ChatMessage>, CoreError> {
+    let room_filter = match room {
+        Some(r) => Some(normalize_room(Some(r))?),
+        None => None,
+    };
     let mut stmt = conn.prepare(
         "SELECT id, room, author, body, reply_to, attachment_id, recipients, created_at
-         FROM messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+         FROM messages
+         WHERE id > ?1 AND (?3 IS NULL OR room = ?3)
+         ORDER BY id ASC LIMIT ?2",
     )?;
-    let rows = stmt.query_map(params![since_id, limit], row_message)?;
+    let rows = stmt.query_map(params![since_id, limit, room_filter], row_message)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+/// Daftar room/topik yang sudah punya pesan, plus 'tim' selalu ada.
+pub fn list_rooms(conn: &Connection) -> Result<Vec<serde_json::Value>, CoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT room, COUNT(*), MAX(id) FROM messages GROUP BY room ORDER BY MAX(id) DESC",
+    )?;
+    let mut rooms: Vec<serde_json::Value> = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "room": row.get::<_, String>(0)?,
+                "message_count": row.get::<_, i64>(1)?,
+                "last_message_id": row.get::<_, i64>(2)?,
+            }))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    if !rooms.iter().any(|r| r["room"] == "tim") {
+        rooms.push(serde_json::json!({
+            "room": "tim", "message_count": 0, "last_message_id": 0,
+        }));
+    }
+    Ok(rooms)
 }
 
 pub fn can_access_attachment(
@@ -836,30 +947,45 @@ pub fn agent_poll(
     conn: &mut Connection,
     agent_id: &str,
     mode: PollMode,
+    decision_since_id: i64,
+    room: Option<&str>,
 ) -> Result<serde_json::Value, CoreError> {
     let messages = match mode {
-        PollMode::Peek => peek_new_messages_for_agent(conn, agent_id)?,
-        PollMode::Consume => consume_new_messages_for_agent(conn, agent_id)?,
+        PollMode::Peek => peek_new_messages_for_agent(conn, agent_id, room)?,
+        PollMode::Consume => consume_new_messages_for_agent(conn, agent_id, room)?,
     };
     let pending_tasks = list_tasks(conn, Some("baru"), Some(agent_id))?;
+    // Decisions dibaca sejak cursor agent, bukan 20 terakhir: yang baru
+    // (id > since) selalu ikut, dan yang masih open selalu ikut walau lama,
+    // jadi decision open tidak tenggelam. Urut naik agar cursor maju rapi.
+    let since = decision_since_id.max(0);
     let mut stmt = conn.prepare(
-        "SELECT id, question, options, author, chosen, status, task_id
-         FROM decisions ORDER BY id DESC LIMIT 20",
+        "SELECT id, question, options, author, chosen, chosen_by, status, task_id
+         FROM decisions
+         WHERE status = 'open' OR id > ?1
+         ORDER BY id ASC LIMIT 100",
     )?;
     let decisions: Vec<serde_json::Value> = stmt
-        .query_map([], |row| {
+        .query_map(params![since], |row| {
             Ok(serde_json::json!({
                 "id": row.get::<_, i64>(0)?,
                 "question": row.get::<_, String>(1)?,
                 "options": serde_json::from_str::<serde_json::Value>(&row.get::<_, String>(2)?).unwrap_or_default(),
                 "author": row.get::<_, String>(3)?,
                 "chosen": row.get::<_, Option<String>>(4)?,
-                "status": row.get::<_, String>(5)?,
-                "task_id": row.get::<_, Option<i64>>(6)?,
+                "chosen_by": row.get::<_, Option<String>>(5)?,
+                "status": row.get::<_, String>(6)?,
+                "task_id": row.get::<_, Option<i64>>(7)?,
             }))
         })?
         .filter_map(|r| r.ok())
         .collect();
+    let next_decision_id = decisions
+        .iter()
+        .filter_map(|d| d["id"].as_i64())
+        .max()
+        .unwrap_or(since)
+        .max(since);
 
     let mut t_stmt = conn.prepare(
         "SELECT id, code, title, detail, created_by, assignee, scope, status,
@@ -878,6 +1004,7 @@ pub fn agent_poll(
         "messages": messages,
         "pending_tasks": pending_tasks,
         "decisions": decisions,
+        "next_decision_id": next_decision_id,
         "resolved_tasks": resolved_tasks,
     }))
 }

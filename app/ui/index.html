@@ -164,6 +164,14 @@
   .ghost-btn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
   .task-actions button:disabled{opacity:.55}
   .recipient-chips{padding:10px 18px 0}
+  .room-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 18px 0}
+  .room-bar .chips{padding:0}
+  .room-new{display:flex;gap:6px;align-items:center;margin-left:auto}
+  .room-new input{background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
+    border-radius:999px;padding:0 14px;min-height:44px;font:inherit;font-size:13px;width:150px}
+  .room-new button{background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);
+    border-radius:999px;padding:0 14px;min-height:44px;font-size:13px}
+  .msg .room-tag{color:var(--muted);font-size:12px;margin-left:8px}
   .msg .recipients{font-size:12px;margin-left:8px}
   .msg .recipients .rcpt{font-weight:600}
   .composer{position:relative}
@@ -229,7 +237,14 @@
   </aside>
   <main>
     <div id="roomView">
-    <div class="room-head"><h2 class="room-title">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
+    <div class="room-head"><h2 class="room-title" id="roomTitle">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
+    <div class="room-bar">
+      <div class="chips" id="roomChips" role="group" aria-label="Pilih topik"></div>
+      <div class="room-new">
+        <input id="newRoomInput" placeholder="topik-baru" aria-label="Nama topik baru">
+        <button id="newRoomBtn" type="button">Topik baru</button>
+      </div>
+    </div>
     <div class="chips recipient-chips" id="recipientChips" role="group" aria-label="Filter penerima pesan"></div>
     <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
@@ -689,6 +704,8 @@ function addMessage(m){
   const time = new Date(m.created_at * 1000).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"});
   const recipients = Array.isArray(m.recipients) ? m.recipients : [];
   el.dataset.recipients = JSON.stringify(recipients);
+  el.dataset.room = m.room || "tim";
+  if (m.room && !knownRooms.includes(m.room)) { knownRooms.push(m.room); renderRoomChips(); }
   const rcptHtml = recipients.length
     ? `<span class="recipients">→ ${recipients.map(r => {
         const label = r === "semua" ? "@semua" : (r === "owner" ? "owner" : "@" + r);
@@ -697,8 +714,10 @@ function addMessage(m){
       }).join(" ")}</span>`
     : "";
   const authorStyle = AGENTS.some(a => a[0] === m.author) ? ` style="color:var(--${esc(m.author)})"` : "";
+  const roomTag = el.dataset.room !== "tim"
+    ? `<span class="room-tag">#${esc(el.dataset.room)}</span>` : "";
   el.innerHTML =
-    `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}</div>` +
+    `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}${roomTag}</div>` +
     (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
     `<div class="body">${esc(m.body)}</div>` +
     (m.attachment_id ? `<a class="att" href="#" data-att="${m.attachment_id}">Unduh lampiran #${m.attachment_id}</a>` : "") +
@@ -774,16 +793,69 @@ function applyRecipientFilter(){
     let rec = [];
     try { rec = JSON.parse(el.dataset.recipients || "[]"); } catch (e) { rec = []; }
     const isAgentChip = recipientFilter !== "all" && recipientFilter !== "owner" && recipientFilter !== "semua";
-    const show = recipientFilter === "all"
+    const recipientShow = recipientFilter === "all"
       || rec.includes(recipientFilter)
       || (isAgentChip && rec.includes("semua"));
+    const roomShow = !currentRoom || el.dataset.room === currentRoom;
+    const show = recipientShow && roomShow;
     el.hidden = !show;
     if (show) visible++;
   });
   const fe = $("filterEmpty");
-  if (fe) fe.hidden = !(total > 0 && visible === 0);
+  if (fe) {
+    fe.hidden = !(total > 0 && visible === 0);
+    if (!fe.hidden) fe.textContent = currentRoom
+      ? `Belum ada pesan di topik #${currentRoom} untuk filter ini. Kirim pesan pertama di bawah.`
+      : "Tidak ada pesan untuk filter penerima ini.";
+  }
 }
 renderRecipientChips();
+
+/* Topik/room per proyek. Chip "Semua topik" menampilkan semua room; chip
+   room memfilter pesan dan jadi tujuan kirim composer. Room baru dibuat
+   implisit oleh pesan pertama yang dikirim ke slug itu. */
+let currentRoom = "";
+let knownRooms = ["tim"];
+function renderRoomChips(){
+  const items = [["", "Semua topik"], ...knownRooms.map(r => [r, "#" + r])];
+  $("roomChips").innerHTML = items.map(([v, label]) =>
+    `<button type="button" data-value="${esc(v)}" aria-pressed="${currentRoom === v}">${esc(label)}</button>`).join("");
+  $("roomChips").querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => setRoom(btn.dataset.value);
+  });
+}
+function setRoom(room){
+  currentRoom = room;
+  $("roomTitle").textContent = room ? "Topik #" + room : "Ruang tim";
+  renderRoomChips();
+  applyRecipientFilter();
+}
+async function loadRooms(){
+  try {
+    const data = await api("/rooms");
+    const names = (data.rooms || []).map(r => r.room).filter(Boolean);
+    if (names.length) {
+      knownRooms = [...new Set(["tim", ...names, ...(currentRoom ? [currentRoom] : [])])];
+      renderRoomChips();
+    }
+  } catch (e) { /* hub lama tanpa /rooms: chip bawaan tetap jalan */ }
+}
+function slugifyRoom(raw){
+  return raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "").slice(0, 40);
+}
+$("newRoomBtn").onclick = () => {
+  const slug = slugifyRoom($("newRoomInput").value);
+  if (!slug) { $("newRoomInput").focus(); return; }
+  if (!knownRooms.includes(slug)) knownRooms.push(slug);
+  $("newRoomInput").value = "";
+  setRoom(slug);
+  $("input").focus();
+};
+$("newRoomInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); $("newRoomBtn").click(); }
+});
+renderRoomChips();
 
 function handleEvent(ev){
   if (ev.type === "task.created" || ev.type === "task.updated" ||
@@ -822,7 +894,9 @@ async function send(attachmentId){
   if (!body && !attachmentId) return;
   await api("/messages", { method: "POST", body: JSON.stringify({
     body: body || "(lampiran)",
-    reply_to: replyTo, attachment_id: attachmentId || null }) });
+    reply_to: replyTo, attachment_id: attachmentId || null,
+    room: currentRoom || "tim" }) });
+  loadRooms();
   $("input").value = "";
   updateRecipientIndicator();
   replyTo = null;
@@ -960,6 +1034,7 @@ async function start(){
     const data = await api("/messages?since_id=0&limit=100");
     data.messages.forEach(addMessage);
   } catch (e) { /* websocket akan sinkron ulang */ }
+  loadRooms();
   updateBoardBadge();
   connect();
 // Polling cadangan 10 detik (websocket jalur utama), berhenti saat jendela

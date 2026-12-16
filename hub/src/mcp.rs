@@ -1,7 +1,8 @@
 use crate::auth::{authenticate, random_hex, require_agent};
 use crate::core::{
-    claim_task, consume_new_messages_for_agent, create_task, list_agents_public, list_tasks,
-    now, send_agent_message, update_task_agent, CoreError,
+    ack_messages_for_agent, claim_task, consume_new_messages_for_agent, create_task,
+    list_agents_public, list_rooms, list_tasks, now, peek_new_messages_for_agent,
+    send_agent_message, update_task_agent, CoreError,
 };
 use crate::routing::TargetInput;
 use crate::tasks::CreateTaskInput;
@@ -157,18 +158,41 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "ambil_pesan_baru",
-            "description": "Ambil semua pesan baru yang ditujukan ke agent ini dan otomatis menandainya terbaca.",
+            "description": "Ambil pesan baru untuk agent ini. mode 'peek' tidak menandai terbaca (ack sesudah selesai proses pakai ack_pesan, aman dari crash); mode 'consume' (bawaan) langsung menandai terbaca. Opsional filter room/topik.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": ["string", "null"], "enum": ["peek", "consume", null]},
+                    "room": {"type": ["string", "null"]}
+                }
+            }
+        },
+        {
+            "name": "ack_pesan",
+            "description": "Tandai pesan hasil peek sebagai sudah diproses. Panggil hanya sesudah selesai memproses; tanpa ack pesan muncul lagi di poll berikutnya.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message_ids": {"type": "array", "items": {"type": "integer"}}
+                },
+                "required": ["message_ids"]
+            }
+        },
+        {
+            "name": "daftar_topik",
+            "description": "Lihat daftar room/topik proyek yang sudah punya pesan.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
             "name": "kirim_pesan",
-            "description": "Kirim pesan ke 'owner', satu <agent_id>, daftar agent, atau 'semua'.",
+            "description": "Kirim pesan ke 'owner', satu <agent_id>, daftar agent, atau 'semua'. Opsional room/topik proyek (slug huruf kecil, bawaan 'tim').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "ke": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                     "isi": {"type": "string"},
-                    "reply_to": {"type": ["integer", "null"]}
+                    "reply_to": {"type": ["integer", "null"]},
+                    "room": {"type": ["string", "null"]}
                 },
                 "required": ["ke", "isi"]
             }
@@ -253,9 +277,40 @@ fn execute_tool(state: &AppState, agent_id: &str, name: &str, args: &Value) -> V
             }
         }
         "ambil_pesan_baru" => {
+            let room = args.get("room").and_then(|v| v.as_str());
             let mut db = state.db.lock().unwrap();
-            match consume_new_messages_for_agent(&mut db, agent_id) {
+            let res = match args.get("mode").and_then(|v| v.as_str()) {
+                Some("peek") => peek_new_messages_for_agent(&db, agent_id, room),
+                None | Some("consume") => {
+                    consume_new_messages_for_agent(&mut db, agent_id, room)
+                }
+                Some(other) => Err(CoreError::BadRequest(format!(
+                    "mode tidak valid: {other} (peek atau consume)"
+                ))),
+            };
+            match res {
                 Ok(msgs) => tool_ok(json!({"messages": msgs})),
+                Err(e) => tool_err(e.message()),
+            }
+        }
+        "ack_pesan" => {
+            let ids: Vec<i64> = match args.get("message_ids").cloned() {
+                Some(v) => match serde_json::from_value(v) {
+                    Ok(ids) => ids,
+                    Err(_) => return tool_err("parameter 'message_ids' harus daftar angka"),
+                },
+                None => return tool_err("parameter 'message_ids' wajib diisi"),
+            };
+            let mut db = state.db.lock().unwrap();
+            match ack_messages_for_agent(&mut db, agent_id, &ids) {
+                Ok(v) => tool_ok(v),
+                Err(e) => tool_err(e.message()),
+            }
+        }
+        "daftar_topik" => {
+            let db = state.db.lock().unwrap();
+            match list_rooms(&db) {
+                Ok(rooms) => tool_ok(json!({"rooms": rooms})),
                 Err(e) => tool_err(e.message()),
             }
         }
@@ -269,9 +324,10 @@ fn execute_tool(state: &AppState, agent_id: &str, name: &str, args: &Value) -> V
                 None => return tool_err("parameter 'isi' wajib berupa string"),
             };
             let reply_to = args.get("reply_to").and_then(|v| v.as_i64());
+            let room = args.get("room").and_then(|v| v.as_str());
             let res = {
                 let mut db = state.db.lock().unwrap();
-                send_agent_message(&mut db, agent_id, ke, isi, reply_to)
+                send_agent_message(&mut db, agent_id, ke, isi, reply_to, room)
             };
             match res {
                 Ok(msg) => {

@@ -229,16 +229,18 @@ async fn mcp_streamable_http_end_to_end_and_isolation() {
     .await
     .unwrap();
     let tools = list_res["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 10);
     let mut names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     names.sort_unstable();
     assert_eq!(
         names,
         vec![
+            "ack_pesan",
             "ambil_pesan_baru",
             "ambil_tugas",
             "buat_tugas",
             "daftar_agen",
+            "daftar_topik",
             "daftar_tugas",
             "kirim_pesan",
             "siapa_saya",
