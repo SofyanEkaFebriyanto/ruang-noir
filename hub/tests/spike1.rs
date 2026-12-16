@@ -40,6 +40,19 @@ async fn pair(base: &str, name: &str) -> String {
     tok["token"].as_str().unwrap().to_string()
 }
 
+async fn issue_agent_token(base: &str, agent: &str) -> String {
+    let c = reqwest::Client::new();
+    let r = c
+        .post(format!("{base}/admin/agents/{agent}/token"))
+        .bearer_auth("admin-secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let body: Value = r.json().await.unwrap();
+    body["token"].as_str().unwrap().to_string()
+}
+
 #[tokio::test]
 async fn auth_pairing_and_messages() {
     let (base, _dir) = spawn().await;
@@ -58,9 +71,11 @@ async fn auth_pairing_and_messages() {
         .json(&json!({"body": "halo @noir", "author": "sofyan"}))
         .send().await.unwrap().json().await.unwrap();
     let id1 = m1["id"].as_i64().unwrap();
-    let m2: Value = c.post(format!("{base}/messages")).bearer_auth(&tok)
+    let noir_tok = issue_agent_token(&base, "noir").await;
+    let m2: Value = c.post(format!("{base}/messages")).bearer_auth(&noir_tok)
         .json(&json!({"body": "siap", "author": "noir", "reply_to": id1}))
         .send().await.unwrap().json().await.unwrap();
+    assert_eq!(m2["author"], "noir");
     assert_eq!(m2["reply_to"].as_i64().unwrap(), id1);
     let list: Value = c.get(format!("{base}/messages?since_id=0")).bearer_auth(&tok)
         .send().await.unwrap().json().await.unwrap();
@@ -89,17 +104,18 @@ async fn agent_poll_and_status() {
     let (base, _dir) = spawn().await;
     let c = reqwest::Client::new();
     let tok = pair(&base, "noir-watcher").await;
+    let noir_tok = issue_agent_token(&base, "noir").await;
     c.post(format!("{base}/messages")).bearer_auth(&tok)
         .json(&json!({"body": "tugas buat @noir", "author": "sofyan"}))
         .send().await.unwrap();
-    let p: Value = c.get(format!("{base}/agent/poll?agent=noir")).bearer_auth(&tok)
+    let p: Value = c.get(format!("{base}/agent/poll?agent=noir")).bearer_auth(&noir_tok)
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(p["messages"].as_array().unwrap().len(), 1);
-    // polling kedua kosong karena offset maju
-    let p2: Value = c.get(format!("{base}/agent/poll?agent=noir")).bearer_auth(&tok)
+    // polling kedua kosong karena pesan sudah di-consume
+    let p2: Value = c.get(format!("{base}/agent/poll?agent=noir")).bearer_auth(&noir_tok)
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(p2["messages"].as_array().unwrap().len(), 0);
-    let r = c.post(format!("{base}/agent/status")).bearer_auth(&tok)
+    let r = c.post(format!("{base}/agent/status")).bearer_auth(&noir_tok)
         .json(&json!({"agent": "noir", "state": "waiting_approve", "note": "kirim email"}))
         .send().await.unwrap();
     assert_eq!(r.status(), 200);
