@@ -182,6 +182,7 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_selector(".task-card")
         self.page.click(".task-card")
         self.page.wait_for_selector("#taskDetail .task-title")
+        self.page.wait_for_function("document.querySelector('#taskAudit').textContent.includes('task.approved')")
         text = self.page.text_content("#taskDetail")
         assert "Selesaikan API" in text and "RK-002" in text
         assert "rakit" in text.lower() or "Rakit" in text
@@ -209,6 +210,53 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.click("#backToListBtn")
         self.page.wait_for_selector("#taskList:not([hidden])")
         assert self.page.is_hidden("#taskDetailWrap")
+
+    def _open_waiting_detail(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.page.click("#statusChips button[data-value='menunggu_persetujuan']")
+        self.page.wait_for_selector(".task-card")
+        self.page.click(".task-card")
+        self.page.wait_for_selector("#approveTaskBtn")
+
+    def test_approve_flow_updates_status_and_badge(self):
+        self._open_waiting_detail()
+        self.page.click("#approveTaskBtn")
+        self.page.wait_for_selector("#taskDetail .status-chip[data-status='selesai']")
+        assert self.server.state["approvals"] == ["RK-002"]
+        self.page.wait_for_timeout(300)
+        assert self.page.is_hidden("#boardBadge") or self.page.text_content("#boardBadge").strip() == "0"
+
+    def test_reject_requires_reason_inline(self):
+        self._open_waiting_detail()
+        self.page.click("#rejectTaskBtn")
+        self.page.wait_for_selector("#rejectForm:not([hidden])")
+        self.page.click("#confirmRejectBtn")
+        self.page.wait_for_selector("#rejectError:not([hidden])")
+        assert self.server.state["rejects"] == []
+
+    def test_reject_with_reason_persists(self):
+        self._open_waiting_detail()
+        self.page.click("#rejectTaskBtn")
+        self.page.fill("#rejectReason", "Hasil belum sesuai brief")
+        self.page.click("#confirmRejectBtn")
+        self.page.wait_for_selector("#taskDetail .status-chip[data-status='ditolak']")
+        assert self.server.state["rejects"][0]["reason"] == "Hasil belum sesuai brief"
+        assert "Hasil belum sesuai brief" in self.page.text_content("#taskDetail")
+
+    def test_conflict_409_refreshes_and_shows_message(self):
+        self.server.state["approve_conflict"] = True
+        self._open_waiting_detail()
+        self.page.click("#approveTaskBtn")
+        self.page.wait_for_selector("#taskActionError:not([hidden])")
+        assert "sudah berubah" in self.page.text_content("#taskActionError")
+
+    def test_ws_event_refreshes_board(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        self.server.state["tasks"][0]["status"] = "diambil"
+        self.page.evaluate("handleEvent({type:'task.updated', task:{code:'RK-001'}})")
+        self.page.wait_for_selector(".task-card .status-chip[data-status='diambil']")
 
 if __name__ == "__main__":
     unittest.main()

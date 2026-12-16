@@ -145,6 +145,15 @@
   .history-list,.audit-list{margin:0;padding-left:18px;line-height:1.6}
   .task-detail-wrap a{color:var(--accent)}
   .mono{font-variant-numeric:tabular-nums}
+  .task-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
+  .approve-btn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
+  .reject-btn{background:var(--panel);color:var(--danger);border:1px solid var(--danger);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
+  .reject-form{margin-top:12px}
+  .reject-form label{display:block;font-size:13px;color:var(--muted-strong);margin-bottom:6px}
+  .reject-form textarea{width:100%;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel2);color:var(--text);padding:10px 12px;font:inherit;min-height:44px}
+  .form-error{color:var(--danger);font-size:13px;margin:8px 0 0}
+  .ghost-btn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
+  .task-actions button:disabled{opacity:.55}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
@@ -525,6 +534,7 @@ function renderTaskDetail(task){
       : `<p>Belum ada riwayat transisi.</p>`}
     <h4 class="task-section-title">Audit terakhir terkait</h4>
     <div id="taskAudit"><p>Memuat audit…</p></div>`;
+  renderTaskActions(task);
   loadTaskAudit(task.code);
 }
 async function loadTaskAudit(code){
@@ -540,6 +550,82 @@ async function loadTaskAudit(code){
   } catch (e) {
     box.innerHTML = `<p>Audit tidak terjangkau saat ini. Riwayat transisi di atas tetap lengkap.</p>`;
   }
+}
+function toggleRejectForm(show){
+  const form = $("rejectForm");
+  if (!form) return;
+  form.hidden = !show;
+  if (show) { $("rejectReason").focus(); }
+  else { const e = $("rejectError"); if (e) e.hidden = true; }
+}
+function renderTaskActions(task){
+  const box = $("taskActions");
+  if (!box) return;
+  box.innerHTML = "";
+  if (task.status !== "menunggu_persetujuan") return;
+  box.innerHTML = `
+    <div class="task-actions">
+      <button type="button" class="approve-btn" id="approveTaskBtn">Setujui</button>
+      <button type="button" class="reject-btn" id="rejectTaskBtn">Tolak</button>
+    </div>
+    <p id="taskActionError" class="form-error" hidden></p>
+    <div id="rejectForm" class="reject-form" hidden>
+      <label for="rejectReason">Alasan penolakan (wajib)</label>
+      <textarea id="rejectReason" rows="3" placeholder="Tulis alasan penolakan"></textarea>
+      <p id="rejectError" class="form-error" hidden>Alasan wajib diisi.</p>
+      <div class="task-actions">
+        <button type="button" class="reject-btn" id="confirmRejectBtn">Kirim tolakan</button>
+        <button type="button" class="ghost-btn" id="cancelRejectBtn">Batal</button>
+      </div>
+    </div>`;
+  $("approveTaskBtn").onclick = approveCurrentTask;
+  $("rejectTaskBtn").onclick = () => toggleRejectForm(true);
+  $("cancelRejectBtn").onclick = () => toggleRejectForm(false);
+  $("confirmRejectBtn").onclick = submitReject;
+}
+function setActionsBusy(busy){
+  ["approveTaskBtn","rejectTaskBtn","confirmRejectBtn"].forEach(id => {
+    const el = $(id); if (el) el.disabled = busy;
+  });
+}
+async function approveCurrentTask(){
+  const task = boardState.tasks.find(t => t.code === boardState.selectedCode);
+  if (!task) return;
+  setActionsBusy(true);
+  try {
+    const updated = await api("/tasks/" + encodeURIComponent(task.code) + "/approve",
+      {method:"POST", body: JSON.stringify({})});
+    await loadTasks(false);
+    renderTaskDetail(updated);
+    await updateBoardBadge();
+  } catch (e) {
+    const err = $("taskActionError");
+    if (err) {
+      err.textContent = String(e.message).includes("409")
+        ? "Tugas ini sudah berubah. Memuat ulang data terbaru."
+        : "Hub menolak permintaan ini. Coba lagi.";
+      err.hidden = false;
+    }
+    await loadTasks(false);
+  } finally { setActionsBusy(false); }
+}
+async function submitReject(){
+  const task = boardState.tasks.find(t => t.code === boardState.selectedCode);
+  if (!task) return;
+  const reason = $("rejectReason").value.trim();
+  if (!reason) { $("rejectError").hidden = false; return; }
+  $("rejectError").hidden = true;
+  setActionsBusy(true);
+  try {
+    const updated = await api("/tasks/" + encodeURIComponent(task.code) + "/reject",
+      {method:"POST", body: JSON.stringify({reason})});
+    await loadTasks(false);
+    renderTaskDetail(updated);
+    await updateBoardBadge();
+  } catch (e) {
+    const err = $("taskActionError");
+    if (err) { err.textContent = "Hub menolak penolakan ini. Periksa alasan lalu coba lagi."; err.hidden = false; }
+  } finally { setActionsBusy(false); }
 }
 renderBoardChips();
 $("refreshTasksBtn").onclick = () => loadTasks(false);
@@ -625,6 +711,11 @@ function resolveDecision(id, chosen){
 }
 
 function handleEvent(ev){
+  if (ev.type === "task.created" || ev.type === "task.updated" ||
+      ev.type === "decision.created" || ev.type === "decision.resolved") {
+    updateBoardBadge();
+    if (currentView === "board") loadTasks(false);
+  }
   if (ev.type === "message.created") addMessage(ev.message);
   else if (ev.type === "decision.created") addDecision(ev);
   else if (ev.type === "decision.resolved") resolveDecision(ev.id, ev.chosen);
@@ -710,6 +801,7 @@ async function start(){
 // Polling cadangan 10 detik (websocket jalur utama), berhenti saat jendela
 // tidak terlihat biar tidak nambah beban di laptop kecil.
 setInterval(async()=>{ if(document.hidden) return; try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); window._pollOk=true; $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },10000);
+setInterval(()=>{ if(currentView!=="board" || document.hidden) return; loadTasks(false); },15000);
 }
 
 if (store.hub && store.token) start();
