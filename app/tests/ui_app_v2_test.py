@@ -362,5 +362,24 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.click("#mentionMenu li#mention-opt-kulik")
         assert self.page.input_value("#input") == "pesan @kulik "
 
+    def test_no_horizontal_overflow_widths(self):
+        for w in [320, 390, 768, 1024, 1280, 1440]:
+            self.page.set_viewport_size({"width": w, "height": 900})
+            self._open_board()
+            over_board = self.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+            assert over_board, f"overflow horizontal di lebar {w} (view board)"
+            if self.page.is_visible("#navRoomBtn"):
+                self.page.click("#navRoomBtn")
+            else:
+                self.page.click("[data-tab-btn='ruang']")
+            self.page.wait_for_selector("#roomView:not([hidden])")
+            over_room = self.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+            assert over_room, f"overflow horizontal di lebar {w} (view ruang)"
+
+    def test_reduced_motion_disables_transitions(self):
+        self.page.emulate_media(reduced_motion="reduce")
+        dur = self.page.evaluate("getComputedStyle(document.querySelector('#sendBtn')).transitionDuration")
+        assert dur in ("0s", "0.01ms", "0s, 0s, 0s"), dur
+
 if __name__ == "__main__":
     unittest.main()

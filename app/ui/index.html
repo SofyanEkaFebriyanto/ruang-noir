@@ -920,6 +920,7 @@ async function start(){
     const data = await api("/messages?since_id=0&limit=100");
     data.messages.forEach(addMessage);
   } catch (e) { /* websocket akan sinkron ulang */ }
+  updateBoardBadge();
   connect();
 // Polling cadangan 10 detik (websocket jalur utama), berhenti saat jendela
 // tidak terlihat biar tidak nambah beban di laptop kecil.
