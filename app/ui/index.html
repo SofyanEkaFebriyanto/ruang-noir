@@ -39,7 +39,10 @@
     padding:9px 10px;border-radius:8px;min-height:44px}
   .nav-item.active{background:var(--panel2)}
   .nav-item{position:relative}
-  #boardBadge{float:right;margin-left:0}
+  #boardBadge{float:right;margin-left:0;background:var(--panel2);color:var(--muted-strong);
+    border:1px solid var(--line-strong)}
+  #statusChips{flex-wrap:wrap;overflow:visible}
+  .recipient-indicator{color:var(--muted);font-size:12px;margin:0 0 8px}
   /* Nonaktif harus kebaca nonaktif: garis putus-putus plus teks menyusul,
      bukan cuma warna redup yang bisa ketukar teks sekunder biasa. */
   .nav-item[disabled]{color:var(--muted-strong);opacity:1;cursor:not-allowed;
@@ -225,6 +228,7 @@
     <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
+      <p id="recipientIndicator" class="recipient-indicator" aria-live="polite">Penerima: ruang tim, sebut @agent untuk mengarahkan</p>
       <ul id="mentionMenu" class="mention-menu" role="listbox" aria-label="Saran mention" hidden></ul>
       <div class="composer-row">
         <button class="attach" id="attachBtn" type="button">Lampiran</button>
@@ -399,6 +403,20 @@ document.querySelectorAll("[data-tab-btn]").forEach(btn => {
 const STATUS_LABELS = {baru:"Baru", diambil:"Diambil", dikerjakan:"Dikerjakan",
   menunggu_persetujuan:"Menunggu persetujuan", selesai:"Selesai", terblokir:"Terblokir", ditolak:"Ditolak"};
 const boardState = {status:"", assignee:"", tasks:[], selectedCode:null, lastCode:null, loaded:false};
+const SCOPE_LABELS = {coding:"Ngoding", marketing:"Marketing", riset:"Riset",
+  sosmed:"Sosmed", desain:"Desain", umum:"Umum", asisten:"Asisten"};
+const AUDIT_LABELS = {
+  "task.created":"Tugas dibuat", "task.claimed":"Tugas diambil",
+  "task.started":"Tugas dikerjakan", "task.submitted":"Tugas diajukan untuk persetujuan",
+  "task.approved":"Tugas disetujui", "task.rejected":"Tugas ditolak",
+  "task.blocked":"Tugas terblokir", "task.scope_rejected":"Tugas ditolak di luar wilayah",
+  "decision.created":"Keputusan dibuat", "decision.resolved":"Keputusan diambil",
+};
+function auditLabel(action){
+  if (AUDIT_LABELS[action]) return AUDIT_LABELS[action];
+  const s = String(action || "").replace(/[._]+/g, " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : "Audit";
+}
 function agentDisplayName(id){
   if (id === "sofyan") return "Sofyan";
   const a = AGENTS.find(x => x[0] === id);
@@ -523,9 +541,9 @@ function renderTaskDetail(task){
   const meta = [
     ["Kode", `<span class="mono">${esc(task.code)}</span>`],
     ["Status", `<span class="status-chip" data-status="${esc(task.status)}">${esc(STATUS_LABELS[task.status] || task.status)}</span>`],
-    ["Assignee", `<span style="color:var(--${esc(task.assignee)})">${esc(agentDisplayName(task.assignee))}</span>${roleOf(task.assignee) ? " · " + esc(roleOf(task.assignee)) : ""}`],
+    ["Assignee", `<span style="color:var(--${esc(task.assignee)})">${esc(agentDisplayName(task.assignee))}</span>${roleOf(task.assignee) ? " · " + esc(SCOPE_LABELS[roleOf(task.assignee)] || roleOf(task.assignee)) : ""}`],
     ["Dibuat oleh", esc(agentDisplayName(task.created_by))],
-    ["Wilayah", esc(task.scope)],
+    ["Wilayah", esc(SCOPE_LABELS[task.scope] || task.scope)],
     ["Deadline", task.deadline ? esc(task.deadline) : "tanpa deadline"],
     ["Dibuat", esc(fmtTime(task.created_at))],
     ["Diubah terakhir", esc(fmtTime(task.updated_at))],
@@ -542,7 +560,7 @@ function renderTaskDetail(task){
     <h4 class="task-section-title">Riwayat transisi</h4>
     ${history.length
       ? `<ul class="history-list">${history.map(h =>
-          `<li>${esc(h.to || "")} oleh ${esc(agentDisplayName(h.by || ""))} · ${esc(h.at ? fmtTime(h.at) : "")}${h.note ? " · " + esc(h.note) : ""}</li>`).join("")}</ul>`
+          `<li>${esc(STATUS_LABELS[h.to] || h.to || "")} oleh ${esc(agentDisplayName(h.by || ""))} · ${esc(h.at ? fmtTime(h.at) : "")}${h.note ? " · " + esc(h.note) : ""}</li>`).join("")}</ul>`
       : `<p>Belum ada riwayat transisi.</p>`}
     <h4 class="task-section-title">Audit terakhir terkait</h4>
     <div id="taskAudit"><p>Memuat audit…</p></div>`;
@@ -557,7 +575,7 @@ async function loadTaskAudit(code){
     const rows = (data.audit || []).filter(a => a.target_type === "task" && String(a.target_id) === code);
     box.innerHTML = rows.length
       ? `<ul class="audit-list">${rows.map(a =>
-          `<li>${esc(a.action)} · ${esc(a.actor_id)} · ${esc(fmtTime(a.created_at))}</li>`).join("")}</ul>`
+          `<li>${esc(auditLabel(a.action))} · ${esc(agentDisplayName(a.actor_id))} · ${esc(fmtTime(a.created_at))}</li>`).join("")}</ul>`
       : `<p>Belum ada audit tercatat untuk tugas ini dalam 50 audit terakhir.</p>`;
   } catch (e) {
     box.innerHTML = `<p>Audit tidak terjangkau saat ini. Riwayat transisi di atas tetap lengkap.</p>`;
@@ -800,6 +818,7 @@ async function send(attachmentId){
     body: body || "(lampiran)",
     reply_to: replyTo, attachment_id: attachmentId || null }) });
   $("input").value = "";
+  updateRecipientIndicator();
   replyTo = null;
   $("replyBar").classList.remove("on");
 }
@@ -852,8 +871,23 @@ function selectMention(item){
   ta.focus();
   ta.setSelectionRange(caret, caret);
   closeMentionMenu();
+  updateRecipientIndicator();
 }
-$("input").addEventListener("input", updateMentionMenu);
+function updateRecipientIndicator(){
+  const ids = ["semua", ...AGENTS.map(a => a[0])];
+  const found = [];
+  const re = new RegExp("(?:^|\\s)@(" + ids.join("|") + ")\\b", "g");
+  let m;
+  while ((m = re.exec($("input").value)) !== null) {
+    if (!found.includes(m[1])) found.push(m[1]);
+  }
+  $("recipientIndicator").textContent = found.includes("semua")
+    ? "Penerima: semua agent"
+    : found.length
+      ? "Penerima: " + found.map(id => "@" + id).join(", ")
+      : "Penerima: ruang tim, sebut @agent untuk mengarahkan";
+}
+$("input").addEventListener("input", () => { updateMentionMenu(); updateRecipientIndicator(); });
 $("input").addEventListener("keydown", e => {
   if (!mentionState.open) return;
   const items = mentionState.items;

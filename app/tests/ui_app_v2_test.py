@@ -182,16 +182,16 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_selector(".task-card")
         self.page.click(".task-card")
         self.page.wait_for_selector("#taskDetail .task-title")
-        self.page.wait_for_function("document.querySelector('#taskAudit').textContent.includes('task.approved')")
+        self.page.wait_for_function("document.querySelector('#taskAudit').textContent.includes('disetujui')")
         text = self.page.text_content("#taskDetail")
         assert "Selesaikan API" in text and "RK-002" in text
         assert "rakit" in text.lower() or "Rakit" in text
         assert "Keputusan terkait" in text and "#7" in text
-        assert "menunggu_persetujuan" in text or "Menunggu persetujuan" in text
-        assert "task.approved" in text
-        assert "task.scope_rejected" not in text
+        assert "Menunggu persetujuan" in text
+        assert "Tugas disetujui" in text
+        assert "scope" not in text.lower().split("audit terakhir terkait")[1]
         assert "https://example.com/hasil" in text
-        assert "dikerjakan" in text  # entri riwayat
+        assert "Dikerjakan oleh Rakit" in text  # entri riwayat
 
     def test_detail_result_link_and_approval_line(self):
         self._open_board()
@@ -380,6 +380,33 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.emulate_media(reduced_motion="reduce")
         dur = self.page.evaluate("getComputedStyle(document.querySelector('#sendBtn')).transitionDuration")
         assert dur in ("0s", "0.01ms", "0s, 0s, 0s"), dur
+
+    def test_status_chips_wrap_and_badge_neutral(self):
+        self._open_board()
+        self.page.wait_for_selector(".task-card")
+        wrap = self.page.evaluate("getComputedStyle(document.querySelector('#statusChips')).flexWrap")
+        assert wrap == "wrap", wrap
+        bg = self.page.evaluate("getComputedStyle(document.querySelector('#boardBadge')).backgroundColor")
+        assert bg != "rgb(37, 99, 235)", bg  # bukan biru accent-fill
+
+    def test_history_and_audit_labels_human(self):
+        self._open_waiting_detail()
+        self.page.wait_for_function("document.querySelector('#taskAudit').textContent.includes('disetujui')")
+        text = self.page.text_content("#taskDetail")
+        assert "Dikerjakan oleh Rakit" in text
+        assert "Menunggu persetujuan oleh Rakit" in text
+        assert "menunggu_persetujuan" not in text
+        assert "task.approved" not in text
+
+    def test_composer_recipient_indicator(self):
+        ind = self.page.text_content("#recipientIndicator")
+        assert "ruang tim" in ind.lower(), ind
+        self.page.fill("#input", "@rakit tolong cek")
+        self.page.wait_for_function("document.querySelector('#recipientIndicator').textContent.includes('@rakit')")
+        self.page.fill("#input", "@semua halo")
+        self.page.wait_for_function("document.querySelector('#recipientIndicator').textContent.includes('semua agent')")
+        self.page.fill("#input", "halo @gaet dan @kulik")
+        self.page.wait_for_function("document.querySelector('#recipientIndicator').textContent.includes('@gaet') && document.querySelector('#recipientIndicator').textContent.includes('@kulik')")
 
 if __name__ == "__main__":
     unittest.main()
