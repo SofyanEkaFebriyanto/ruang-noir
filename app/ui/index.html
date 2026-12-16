@@ -6,21 +6,24 @@
 <title>Ruang Noir</title>
 <style>
   :root{
-    --bg:#0a0a0b; --panel:#121214; --panel2:#17171a; --line:#26262b;
-    --text:#f2f2f0; --muted:#9a9aa3; --muted-strong:#b5b5bd; --accent:#3b82f6;
-    /* Isian tombol primer lebih gelap: teks putih di atasnya 5,17:1 (AA),
-       --accent terang cuma 3,68:1 jadi hanya untuk garis dan fokus. */
-    --accent-fill:#2563eb;
-    --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
-    --rancang:#f97316;
+    --bg:#faf9f7; --panel:#ffffff; --panel2:#f3f1ec; --hover:#eae7df;
+    --line:#ddd8cf; --line-strong:#6f6a60;
+    --text:#171512; --muted:#5d5952; --muted-strong:#45413b;
+    --accent:#2563eb; --accent-fill:#2563eb; --danger:#b91c1c;
+    /* Nilai token agent digelapkan khusus untuk teks di latar terang.
+       Angka di atas sudah diukur lolos AA; gate kontras mengunci ulang. */
+    --rakit:#1d4ed8; --gaet:#b91c1c; --kulik:#7e22ce; --sebar:#15803d; --noir:#171512;
+    --rancang:#c2410c;
+    --serif:Georgia,"Times New Roman",Times,serif;
     /* Lebar panel Muse, harus sama dengan panel_geometry di Rust. */
     --panel-w:min(540px,45vw);
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
-  body{margin:0;background:var(--bg);color:var(--text);
+  body{margin:0;background:var(--bg);color:var(--text);color-scheme:light;
     font-family:ui-sans-system,system-ui,"Segoe UI",Roboto,sans-serif;font-size:15px}
   button{font:inherit;cursor:pointer}
+  button:disabled{cursor:not-allowed}
   button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .layout{display:grid;grid-template-columns:240px minmax(0,1fr) 300px;height:100dvh}
   /* Panel Muse terbuka: ruang tim menyusut ke kiri panel, bukan tertutup
@@ -30,7 +33,7 @@
   body.panel-open aside.right{display:none}
   aside{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto}
   aside.right{border-right:0;border-left:1px solid var(--line)}
-  h1{font-size:17px;margin:0 0 4px;letter-spacing:.02em}
+  h1{font-family:var(--serif);font-size:20px;margin:0 0 4px;letter-spacing:.02em}
   .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
   .nav-item{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);
     padding:9px 10px;border-radius:8px;min-height:44px}
@@ -43,7 +46,7 @@
     border-radius:10px;margin-bottom:8px;background:var(--panel2);width:100%;
     text-align:left;color:var(--text);min-height:56px}
   /* Hover cuma naikkan surface. Outline tegas disimpan buat aktif dan fokus keyboard. */
-  .agent:hover{background:#1e1e22}
+  .agent:hover{background:var(--hover)}
   .agent.active{border-color:var(--agent,var(--accent));background:var(--panel)}
   /* Garis identitas, bukan titik: titik warna kebaca status online. */
   .dot{width:4px;height:30px;border-radius:2px;flex:none}
@@ -73,7 +76,7 @@
   .decision{border:1px solid var(--accent);border-radius:12px;padding:14px;max-width:720px;background:var(--panel)}
   .decision p{margin:0 0 10px}
   .decision .opts{display:flex;gap:8px;flex-wrap:wrap}
-  .decision button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  .decision button{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:8px;padding:10px 16px;min-height:44px}
   .decision button:hover{border-color:var(--accent)}
   .decision .done{color:var(--muted);font-size:13px}
@@ -84,18 +87,18 @@
   .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
   .composer-row{display:flex;gap:8px;align-items:flex-end}
   textarea::placeholder{color:var(--muted);opacity:1}
-  textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
-  .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
     border:1px solid var(--line);border-radius:16px}
-  .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:12px;margin:8px 0;font:inherit}
   .pairing button{width:100%;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;
     padding:13px;font-weight:600;min-height:48px}
-  .err{color:var(--gaet);font-size:13px;min-height:18px}
+  .err{color:var(--danger);font-size:13px;min-height:18px}
   .tabs{display:none}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
@@ -104,13 +107,19 @@
     background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
   #panelBar[hidden]{display:none}
   #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
-  #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);
+  #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line-strong);
     border-radius:8px;padding:6px 7px;min-height:44px;font-size:12px;white-space:nowrap}
   #panelBar .act{min-width:44px;min-height:44px}
   #panelBar button.active{color:var(--text);border-color:var(--agent,var(--accent));font-weight:600}
   #panelBar .act{color:var(--text)}
   /* Di bawah 1280 panel jadi drawer menimpa ruang tim, bukan menyusutkannya.
      Lebar sama dengan panel_geometry di Rust. */
+  button,.agent,.nav-item{transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out}
+  button:active{transform:scale(.97)}
+  @media (prefers-reduced-motion: reduce){
+    button,.agent,.nav-item,.task-card,.task-chip{transition:none}
+    button:active{transform:none}
+  }
   @media (max-width:1279px){
     :root{--panel-w:min(540px,85vw)}
     body.panel-open .layout{grid-template-columns:240px minmax(0,1fr) 300px;padding-right:0}
