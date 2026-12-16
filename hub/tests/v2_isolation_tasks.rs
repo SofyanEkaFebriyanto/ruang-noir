@@ -572,7 +572,10 @@ async fn agent_cannot_attach_foreign_attachment_by_id() {
         .await
         .unwrap();
     assert_eq!(peek["messages"].as_array().unwrap().len(), 1);
-    assert_eq!(peek["messages"][0]["body"], "cek lampiranku");
+    // Mention hanya menentukan penerima; body disimpan dan dikembalikan
+    // apa adanya, sama seperti body broadcast "@semua" di test routing.
+    assert_eq!(peek["messages"][0]["body"], "@kulik cek lampiranku");
+    assert_eq!(peek["messages"][0]["recipients"], json!(["kulik"]));
 }
 
 #[test]

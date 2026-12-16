@@ -41,7 +41,7 @@ pub fn invalidate_agent_sessions(store: &McpSessionStore, agent_id: &str) {
 }
 
 #[derive(Deserialize)]
-struct RpcRequest {
+pub struct RpcRequest {
     #[allow(dead_code)]
     jsonrpc: Option<String>,
     id: Option<Value>,

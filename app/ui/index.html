@@ -6,21 +6,24 @@
 <title>Ruang Noir</title>
 <style>
   :root{
-    --bg:#0a0a0b; --panel:#121214; --panel2:#17171a; --line:#26262b;
-    --text:#f2f2f0; --muted:#9a9aa3; --muted-strong:#b5b5bd; --accent:#3b82f6;
-    /* Isian tombol primer lebih gelap: teks putih di atasnya 5,17:1 (AA),
-       --accent terang cuma 3,68:1 jadi hanya untuk garis dan fokus. */
-    --accent-fill:#2563eb;
-    --rakit:#3b82f6; --gaet:#ef4444; --kulik:#a855f7; --sebar:#22c55e; --noir:#f2f2f0;
-    --rancang:#f97316;
+    --bg:#faf9f7; --panel:#ffffff; --panel2:#f3f1ec; --hover:#eae7df;
+    --line:#ddd8cf; --line-strong:#6f6a60;
+    --text:#171512; --muted:#5d5952; --muted-strong:#45413b;
+    --accent:#2563eb; --accent-fill:#2563eb; --danger:#b91c1c;
+    /* Nilai token agent digelapkan khusus untuk teks di latar terang.
+       Angka di atas sudah diukur lolos AA; gate kontras mengunci ulang. */
+    --rakit:#1d4ed8; --gaet:#b91c1c; --kulik:#7e22ce; --sebar:#15803d; --noir:#171512;
+    --rancang:#c2410c;
+    --serif:Georgia,"Times New Roman",Times,serif;
     /* Lebar panel Muse, harus sama dengan panel_geometry di Rust. */
     --panel-w:min(540px,45vw);
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
-  body{margin:0;background:var(--bg);color:var(--text);
+  body{margin:0;background:var(--bg);color:var(--text);color-scheme:light;
     font-family:ui-sans-system,system-ui,"Segoe UI",Roboto,sans-serif;font-size:15px}
   button{font:inherit;cursor:pointer}
+  button:disabled{cursor:not-allowed}
   button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .layout{display:grid;grid-template-columns:240px minmax(0,1fr) 300px;height:100dvh}
   /* Panel Muse terbuka: ruang tim menyusut ke kiri panel, bukan tertutup
@@ -30,11 +33,16 @@
   body.panel-open aside.right{display:none}
   aside{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto}
   aside.right{border-right:0;border-left:1px solid var(--line)}
-  h1{font-size:17px;margin:0 0 4px;letter-spacing:.02em}
+  h1{font-family:var(--serif);font-size:20px;margin:0 0 4px;letter-spacing:.02em}
   .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
   .nav-item{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);
     padding:9px 10px;border-radius:8px;min-height:44px}
   .nav-item.active{background:var(--panel2)}
+  .nav-item{position:relative}
+  #boardBadge{float:right;margin-left:0;background:var(--panel2);color:var(--muted-strong);
+    border:1px solid var(--line-strong)}
+  #statusChips{flex-wrap:wrap;overflow:visible}
+  .recipient-indicator{color:var(--muted);font-size:12px;margin:0 0 8px}
   /* Nonaktif harus kebaca nonaktif: garis putus-putus plus teks menyusul,
      bukan cuma warna redup yang bisa ketukar teks sekunder biasa. */
   .nav-item[disabled]{color:var(--muted-strong);opacity:1;cursor:not-allowed;
@@ -43,7 +51,7 @@
     border-radius:10px;margin-bottom:8px;background:var(--panel2);width:100%;
     text-align:left;color:var(--text);min-height:56px}
   /* Hover cuma naikkan surface. Outline tegas disimpan buat aktif dan fokus keyboard. */
-  .agent:hover{background:#1e1e22}
+  .agent:hover{background:var(--hover)}
   .agent.active{border-color:var(--agent,var(--accent));background:var(--panel)}
   /* Garis identitas, bukan titik: titik warna kebaca status online. */
   .dot{width:4px;height:30px;border-radius:2px;flex:none}
@@ -59,6 +67,7 @@
   .room-head{padding:14px 18px;border-bottom:1px solid var(--line);
     display:flex;align-items:center;gap:10px}
   .room-head b{font-size:16px}
+  .room-title{font-family:var(--serif);font-size:17px;margin:0}
   .conn{margin-left:auto;color:var(--muted);font-size:12px}
   .conn.on{color:var(--sebar)}
   #messages{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
@@ -73,30 +82,91 @@
   .decision{border:1px solid var(--accent);border-radius:12px;padding:14px;max-width:720px;background:var(--panel)}
   .decision p{margin:0 0 10px}
   .decision .opts{display:flex;gap:8px;flex-wrap:wrap}
-  .decision button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  .decision button{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:8px;padding:10px 16px;min-height:44px}
   .decision button:hover{border-color:var(--accent)}
   .decision .done{color:var(--muted);font-size:13px}
   .empty{color:var(--muted);text-align:center;margin:auto;max-width:340px;line-height:1.6}
   .composer{flex:none;border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
+  #roomView{display:flex;flex-direction:column;min-height:0;flex:1}
+  #boardView{flex:1;min-height:0;overflow:auto;padding:18px}
+  .board-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .board-title{font-family:var(--serif);font-size:20px;margin:0}
+  .board-head-spacer{flex:1}
+  .board-count{color:var(--muted);font-size:13px}
+  #refreshTasksBtn,#retryTasksBtn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{flex:none;background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:44px;font-size:13px}
+  .chips button[aria-pressed="true"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  .board-state{color:var(--muted-strong);text-align:center;margin:auto;max-width:380px;line-height:1.6;padding:24px 8px}
+  .board-stale{color:var(--gaet);font-size:13px;margin:10px 0 0}
+  .board-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start}
+  .task-list{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .task-detail-wrap{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .back-btn{display:none;background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 14px;min-height:44px;margin-bottom:12px}
+  @media (max-width:1099px){
+    .board-split{grid-template-columns:minmax(0,1fr)}
+    body.board-detail-open #taskList{display:none}
+    body.board-detail-open .back-btn{display:block}
+  }
   .reply-bar{display:none;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-bottom:8px}
   .reply-bar.on{display:flex}
   .reply-bar button{background:none;border:0;color:var(--muted);min-height:32px}
   .composer-row{display:flex;gap:8px;align-items:flex-end}
   textarea::placeholder{color:var(--muted);opacity:1}
-  textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
-  .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
     border:1px solid var(--line);border-radius:16px}
-  .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:12px;margin:8px 0;font:inherit}
   .pairing button{width:100%;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;
     padding:13px;font-weight:600;min-height:48px}
-  .err{color:var(--gaet);font-size:13px;min-height:18px}
+  .err{color:var(--danger);font-size:13px;min-height:18px}
   .tabs{display:none}
+  .task-card{display:block;width:100%;text-align:left;background:var(--panel);color:var(--text);
+    border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:44px}
+  .task-card:hover{border-color:var(--line-strong)}
+  .task-card.waiting{border-color:var(--accent)}
+  .task-card .code{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
+  .task-card .title{display:block;margin:4px 0 8px;overflow-wrap:anywhere}
+  .task-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .status-chip{border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted-strong)}
+  .status-chip[data-status="menunggu_persetujuan"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  .task-card .assignee{font-size:13px;font-weight:600}
+  .task-card .updated{color:var(--muted);font-size:12px;margin-left:auto}
+  .task-title{font-family:var(--serif);font-size:20px;margin:0 0 6px;overflow-wrap:anywhere}
+  .task-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 18px;margin:14px 0}
+  .task-meta dt{font-size:12px;color:var(--muted);margin:0}
+  .task-meta dd{margin:2px 0 0;overflow-wrap:anywhere}
+  .task-detail-text{white-space:pre-wrap;word-break:break-word;line-height:1.55}
+  .task-section-title{font-size:14px;margin:20px 0 8px}
+  .history-list,.audit-list{margin:0;padding-left:18px;line-height:1.6}
+  .task-detail-wrap a{color:var(--accent)}
+  .mono{font-variant-numeric:tabular-nums}
+  .task-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
+  .approve-btn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
+  .reject-btn{background:var(--panel);color:var(--danger);border:1px solid var(--danger);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
+  .reject-form{margin-top:12px}
+  .reject-form label{display:block;font-size:13px;color:var(--muted-strong);margin-bottom:6px}
+  .reject-form textarea{width:100%;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel2);color:var(--text);padding:10px 12px;font:inherit;min-height:44px}
+  .form-error{color:var(--danger);font-size:13px;margin:8px 0 0}
+  .ghost-btn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
+  .task-actions button:disabled{opacity:.55}
+  .recipient-chips{padding:10px 18px 0}
+  .msg .recipients{font-size:12px;margin-left:8px}
+  .msg .recipients .rcpt{font-weight:600}
+  .composer{position:relative}
+  .mention-menu{position:absolute;left:16px;right:16px;bottom:100%;margin:0 0 6px;padding:6px;
+    list-style:none;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;z-index:30}
+  .mention-menu li{padding:0 12px;min-height:44px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}
+  .mention-menu li[aria-selected="true"]{background:var(--panel2)}
+  .mention-menu .mt-id{color:var(--text);font-weight:600}
+  .mention-menu .mt-sub{color:var(--muted);font-size:12px}
   /* Toolbar panel Muse: nempel di atas panel (panel mulai di y=52 dari Rust),
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
@@ -104,13 +174,19 @@
     background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
   #panelBar[hidden]{display:none}
   #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
-  #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);
+  #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line-strong);
     border-radius:8px;padding:6px 7px;min-height:44px;font-size:12px;white-space:nowrap}
   #panelBar .act{min-width:44px;min-height:44px}
   #panelBar button.active{color:var(--text);border-color:var(--agent,var(--accent));font-weight:600}
   #panelBar .act{color:var(--text)}
   /* Di bawah 1280 panel jadi drawer menimpa ruang tim, bukan menyusutkannya.
      Lebar sama dengan panel_geometry di Rust. */
+  button,.agent,.nav-item{transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out}
+  button:active{transform:scale(.97)}
+  @media (prefers-reduced-motion: reduce){
+    button,.agent,.nav-item,.task-card,.task-chip{transition:none}
+    button:active{transform:none}
+  }
   @media (max-width:1279px){
     :root{--panel-w:min(540px,85vw)}
     body.panel-open .layout{grid-template-columns:240px minmax(0,1fr) 300px;padding-right:0}
@@ -129,8 +205,6 @@
     aside.right{display:none}
     body[data-tab="approve"] aside.right{display:block;border-left:0}
     body[data-tab="approve"] main{display:none}
-    body[data-tab="tooling"] aside.left{display:block}
-    body[data-tab="tooling"] main{display:none}
     .tabs{display:flex;border-top:1px solid var(--line);background:var(--panel);
       position:fixed;bottom:0;left:0;right:0}
     .tabs button{flex:1;background:none;border:0;color:var(--muted);padding:14px 0;min-height:52px}
@@ -141,35 +215,63 @@
 </head>
 <body data-tab="ruang">
 <div class="layout" id="app" hidden>
-  <aside class="left">
+  <aside class="left" aria-label="Navigasi utama">
     <h1>Ruang Noir</h1>
     <p class="sub">Meja komando tim Muse</p>
-    <button class="nav-item active">Ruang tim</button>
-    <button class="nav-item" disabled>Tooling, menyusul</button>
-    <button class="nav-item" disabled>Conversation, menyusul</button>
+    <button class="nav-item active" id="navRoomBtn" type="button">Ruang tim</button>
+    <button class="nav-item" id="navBoardBtn" type="button">Papan tugas <span class="badge" id="boardBadge">0</span></button>
   </aside>
   <main>
-    <div class="room-head"><b>Ruang tim</b><span class="conn" id="conn">menghubungkan</span></div>
-    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div></div>
+    <div id="roomView">
+    <div class="room-head"><h2 class="room-title">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
+    <div class="chips recipient-chips" id="recipientChips" role="group" aria-label="Filter penerima pesan"></div>
+    <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
+      <p id="recipientIndicator" class="recipient-indicator" aria-live="polite">Penerima: ruang tim, sebut @agent untuk mengarahkan</p>
+      <ul id="mentionMenu" class="mention-menu" role="listbox" aria-label="Saran mention" hidden></ul>
       <div class="composer-row">
         <button class="attach" id="attachBtn" type="button">Lampiran</button>
         <input type="file" id="fileInput" hidden>
-        <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim"></textarea>
+        <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim" role="combobox" aria-expanded="false" aria-controls="mentionMenu"></textarea>
         <button class="send" id="sendBtn" type="button">Kirim</button>
       </div>
     </div>
+    </div>
+    <section id="boardView" hidden aria-label="Papan tugas">
+      <div class="board-head">
+        <h2 class="board-title">Papan tugas</h2>
+        <span id="boardCount" class="board-count"></span>
+        <span class="board-head-spacer"></span>
+        <button id="refreshTasksBtn" type="button">Refresh</button>
+      </div>
+      <div class="chips" id="statusChips" role="group" aria-label="Filter status tugas"></div>
+      <div class="chips" id="assigneeChips" role="group" aria-label="Filter agent"></div>
+      <p id="boardLoading" class="board-state" hidden>Memuat tugas…</p>
+      <div id="boardError" class="board-state" hidden>
+        <p id="boardErrorText">Hub tidak terjangkau.</p>
+        <button id="retryTasksBtn" type="button">Coba lagi</button>
+      </div>
+      <p id="boardEmpty" class="board-state" hidden></p>
+      <div id="boardSplit" class="board-split">
+        <div id="taskList" class="task-list" role="list" aria-label="Daftar tugas"></div>
+        <div id="taskDetailWrap" class="task-detail-wrap" hidden>
+          <button id="backToListBtn" type="button" class="back-btn">Kembali ke daftar</button>
+          <div id="taskDetail"></div>
+        </div>
+      </div>
+      <p id="boardStaleError" class="board-stale" hidden></p>
+    </section>
   </main>
   <aside class="right">
-    <h1>Hub Muse</h1>
+    <h2>Hub Muse</h2>
     <p class="sub">Pilih agent untuk buka panel Muse-nya. Garis warna itu identitas agent, bukan status online.</p>
     <div id="agents"></div>
   </aside>
 </div>
 
 <div class="pairing" id="pairing" hidden>
-  <h1>Sambungkan perangkat</h1>
+  <h2>Sambungkan perangkat</h2>
   <p class="sub">Masukkan alamat hub dan kode pairing sekali pakai dari hub.</p>
   <label>Alamat hub<input id="hubUrl" placeholder="https://hub.contoh.id"></label>
   <label>Kode pairing<input id="pairCode" placeholder="kode 12 karakter" autocomplete="off"></label>
@@ -183,8 +285,8 @@
   <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim" aria-label="Tutup panel">✕</button>
 </div>
 
-<nav class="tabs">
-  <button data-tab-btn="tooling" type="button">Tooling</button>
+<nav class="tabs" aria-label="Navigasi mobile">
+  <button data-tab-btn="tooling" type="button">Tugas</button>
   <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
   <button data-tab-btn="approve" type="button">Approve</button>
 </nav>
@@ -271,13 +373,293 @@ document.querySelectorAll("[data-agent]").forEach(el => {
   el.onclick = () => openPanel(el.dataset.agent);
 });
 
+let currentView = "room";
+function setTab(tab){
+  document.body.dataset.tab = tab;
+  document.querySelectorAll("[data-tab-btn]").forEach(b =>
+    b.classList.toggle("active", b.dataset.tabBtn === tab));
+}
+function showView(name){
+  currentView = name;
+  $("roomView").hidden = name !== "room";
+  $("boardView").hidden = name !== "board";
+  $("navRoomBtn").classList.toggle("active", name === "room");
+  $("navBoardBtn").classList.toggle("active", name === "board");
+  if (name === "board") setTab("tooling");
+  else if (document.body.dataset.tab === "tooling") setTab("ruang");
+  if (name === "board" && !boardState.loaded) loadTasks(true);
+}
+$("navRoomBtn").onclick = () => showView("room");
+$("navBoardBtn").onclick = () => showView("board");
 document.querySelectorAll("[data-tab-btn]").forEach(btn => {
   btn.onclick = () => {
-    document.body.dataset.tab = btn.dataset.tabBtn;
-    document.querySelectorAll("[data-tab-btn]").forEach(b =>
-      b.classList.toggle("active", b === btn));
+    const t = btn.dataset.tabBtn;
+    if (t === "tooling") showView("board");
+    else if (t === "ruang") { showView("room"); setTab("ruang"); }
+    else setTab(t);
   };
 });
+
+const STATUS_LABELS = {baru:"Baru", diambil:"Diambil", dikerjakan:"Dikerjakan",
+  menunggu_persetujuan:"Menunggu persetujuan", selesai:"Selesai", terblokir:"Terblokir", ditolak:"Ditolak"};
+const boardState = {status:"", assignee:"", tasks:[], selectedCode:null, lastCode:null, loaded:false};
+const SCOPE_LABELS = {coding:"Ngoding", marketing:"Marketing", riset:"Riset",
+  sosmed:"Sosmed", desain:"Desain", umum:"Umum", asisten:"Asisten"};
+const AUDIT_LABELS = {
+  "task.created":"Tugas dibuat", "task.claimed":"Tugas diambil",
+  "task.started":"Tugas dikerjakan", "task.submitted":"Tugas diajukan untuk persetujuan",
+  "task.approved":"Tugas disetujui", "task.rejected":"Tugas ditolak",
+  "task.blocked":"Tugas terblokir", "task.scope_rejected":"Tugas ditolak di luar wilayah",
+  "decision.created":"Keputusan dibuat", "decision.resolved":"Keputusan diambil",
+};
+function auditLabel(action){
+  if (AUDIT_LABELS[action]) return AUDIT_LABELS[action];
+  const s = String(action || "").replace(/[._]+/g, " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : "Audit";
+}
+function agentDisplayName(id){
+  if (id === "sofyan") return "Sofyan";
+  const a = AGENTS.find(x => x[0] === id);
+  return a ? a[1] : id;
+}
+function fmtTime(ts){
+  return new Date(ts * 1000).toLocaleString("id-ID",
+    {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
+}
+function renderBoardChips(){
+  const mk = (container, items, current, key) => {
+    container.innerHTML = items.map(([v, label]) =>
+      `<button type="button" data-value="${v}" aria-pressed="${current === v}">${esc(label)}</button>`).join("");
+    container.querySelectorAll("button").forEach(btn => {
+      btn.onclick = () => {
+        boardState[key] = btn.dataset.value;
+        boardState.selectedCode = null;
+        $("taskDetailWrap").hidden = true;
+        document.body.classList.remove("board-detail-open");
+        renderBoardChips();
+        loadTasks(true);
+      };
+    });
+  };
+  mk($("statusChips"),
+     [["","Semua"],["baru","Baru"],["diambil","Diambil"],["dikerjakan","Dikerjakan"],
+      ["menunggu_persetujuan","Menunggu persetujuan"],["selesai","Selesai"],
+      ["terblokir","Terblokir"],["ditolak","Ditolak"]],
+     boardState.status, "status");
+  mk($("assigneeChips"),
+     [["","Semua agent"], ...AGENTS.map(([id, name]) => [id, name])],
+     boardState.assignee, "assignee");
+}
+function renderTaskList(){
+  const list = $("taskList");
+  if (!boardState.tasks.length) {
+    list.innerHTML = "";
+    const filterLabel = boardState.status
+      ? `status ${(STATUS_LABELS[boardState.status] || boardState.status).toLowerCase()}`
+      : (boardState.assignee ? `agent ${agentDisplayName(boardState.assignee)}` : "");
+    $("boardEmpty").textContent = filterLabel
+      ? `Tidak ada tugas dengan ${filterLabel}. Ubah filter status atau agent, atau buat tugas lewat Ruang tim.`
+      : `Belum ada tugas. Buat tugas pertama lewat Ruang tim dengan menyebut agent, misalnya @rakit.`;
+    $("boardEmpty").hidden = false;
+    $("boardCount").textContent = "";
+    return;
+  }
+  $("boardEmpty").hidden = true;
+  $("boardCount").textContent = `${boardState.tasks.length} tugas`;
+  list.innerHTML = boardState.tasks.map(t => `
+    <div role="listitem">
+    <button type="button" class="task-card${t.status === "menunggu_persetujuan" ? " waiting" : ""}"
+      data-code="${esc(t.code)}" aria-label="${esc(t.code)} ${esc(t.title)}">
+      <span class="code">${esc(t.code)}</span>
+      <span class="title">${esc(t.title)}</span>
+      <span class="row">
+        <span class="status-chip" data-status="${esc(t.status)}">${esc(STATUS_LABELS[t.status] || t.status)}</span>
+        <span class="assignee" style="color:var(--${esc(t.assignee)})">${esc(agentDisplayName(t.assignee))}</span>
+        <span class="updated">${esc(fmtTime(t.updated_at))}</span>
+      </span>
+    </button>
+    </div>`).join("");
+  list.querySelectorAll(".task-card").forEach(card => {
+    card.onclick = () => selectTask(card.dataset.code);
+  });
+}
+async function updateBoardBadge(){
+  try {
+    const data = await api("/tasks?status=menunggu_persetujuan");
+    const n = (data.tasks || []).length;
+    const badge = $("boardBadge");
+    badge.textContent = n;
+    badge.classList.toggle("on", n > 0);
+  } catch (e) { /* badge tetap apa adanya */ }
+}
+async function loadTasks(initial = false){
+  const firstLoad = initial || !boardState.loaded;
+  if (firstLoad) { $("boardLoading").hidden = false; $("boardError").hidden = true; }
+  const q = new URLSearchParams();
+  if (boardState.status) q.set("status", boardState.status);
+  if (boardState.assignee) q.set("assignee", boardState.assignee);
+  try {
+    const data = await api("/tasks?" + q.toString());
+    boardState.tasks = data.tasks || [];
+    boardState.loaded = true;
+    $("boardLoading").hidden = true;
+    $("boardError").hidden = true;
+    $("boardStaleError").hidden = true;
+    renderTaskList();
+    updateBoardBadge();
+  } catch (e) {
+    $("boardLoading").hidden = true;
+    if (!boardState.loaded) {
+      $("boardErrorText").textContent = "Hub tidak terjangkau. Periksa koneksi lalu coba lagi.";
+      $("boardError").hidden = false;
+    } else {
+      $("boardStaleError").textContent = "Gagal memuat ulang tugas. Menampilkan data terakhir.";
+      $("boardStaleError").hidden = false;
+    }
+  }
+}
+function selectTask(code){
+  const task = boardState.tasks.find(t => t.code === code);
+  if (!task) return;
+  boardState.selectedCode = code;
+  boardState.lastCode = code;
+  renderTaskDetail(task);
+  $("taskDetailWrap").hidden = false;
+  document.body.classList.add("board-detail-open");
+  if (window.innerWidth < 1100) $("backToListBtn").focus();
+}
+function backToList(){
+  $("taskDetailWrap").hidden = true;
+  document.body.classList.remove("board-detail-open");
+  boardState.selectedCode = null;
+  const card = document.querySelector(`.task-card[data-code="${CSS.escape(boardState.lastCode || "")}"]`);
+  if (card) card.focus();
+}
+$("backToListBtn").onclick = backToList;
+function renderTaskDetail(task){
+  const roleOf = id => (AGENTS.find(a => a[0] === id) || [])[2] || "";
+  const meta = [
+    ["Kode", `<span class="mono">${esc(task.code)}</span>`],
+    ["Status", `<span class="status-chip" data-status="${esc(task.status)}">${esc(STATUS_LABELS[task.status] || task.status)}</span>`],
+    ["Assignee", `<span style="color:var(--${esc(task.assignee)})">${esc(agentDisplayName(task.assignee))}</span>${roleOf(task.assignee) ? " · " + esc(SCOPE_LABELS[roleOf(task.assignee)] || roleOf(task.assignee)) : ""}`],
+    ["Dibuat oleh", esc(agentDisplayName(task.created_by))],
+    ["Wilayah", esc(SCOPE_LABELS[task.scope] || task.scope)],
+    ["Deadline", task.deadline ? esc(task.deadline) : "tanpa deadline"],
+    ["Dibuat", esc(fmtTime(task.created_at))],
+    ["Diubah terakhir", esc(fmtTime(task.updated_at))],
+  ];
+  if (task.approval_decision_id != null) meta.push(["Keputusan terkait", `#${task.approval_decision_id}`]);
+  const history = Array.isArray(task.history) ? task.history : [];
+  $("taskDetail").innerHTML = `
+    <h3 class="task-title">${esc(task.title)}</h3>
+    <dl class="task-meta">${meta.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("")}</dl>
+    <p class="task-detail-text">${esc(task.detail || "")}</p>
+    ${task.result_url ? `<p>Hasil: <a href="${esc(task.result_url)}" target="_blank" rel="noopener">${esc(task.result_url)}</a></p>` : ""}
+    ${task.reason ? `<p>Alasan: ${esc(task.reason)}</p>` : ""}
+    <div id="taskActions"></div>
+    <h4 class="task-section-title">Riwayat transisi</h4>
+    ${history.length
+      ? `<ul class="history-list">${history.map(h =>
+          `<li>${esc(STATUS_LABELS[h.to] || h.to || "")} oleh ${esc(agentDisplayName(h.by || ""))} · ${esc(h.at ? fmtTime(h.at) : "")}${h.note ? " · " + esc(h.note) : ""}</li>`).join("")}</ul>`
+      : `<p>Belum ada riwayat transisi.</p>`}
+    <h4 class="task-section-title">Audit terakhir terkait</h4>
+    <div id="taskAudit"><p>Memuat audit…</p></div>`;
+  renderTaskActions(task);
+  loadTaskAudit(task.code);
+}
+async function loadTaskAudit(code){
+  const box = $("taskAudit");
+  if (!box) return;
+  try {
+    const data = await api("/audit?limit=50");
+    const rows = (data.audit || []).filter(a => a.target_type === "task" && String(a.target_id) === code);
+    box.innerHTML = rows.length
+      ? `<ul class="audit-list">${rows.map(a =>
+          `<li>${esc(auditLabel(a.action))} · ${esc(agentDisplayName(a.actor_id))} · ${esc(fmtTime(a.created_at))}</li>`).join("")}</ul>`
+      : `<p>Belum ada audit tercatat untuk tugas ini dalam 50 audit terakhir.</p>`;
+  } catch (e) {
+    box.innerHTML = `<p>Audit tidak terjangkau saat ini. Riwayat transisi di atas tetap lengkap.</p>`;
+  }
+}
+function toggleRejectForm(show){
+  const form = $("rejectForm");
+  if (!form) return;
+  form.hidden = !show;
+  if (show) { $("rejectReason").focus(); }
+  else { const e = $("rejectError"); if (e) e.hidden = true; }
+}
+function renderTaskActions(task){
+  const box = $("taskActions");
+  if (!box) return;
+  box.innerHTML = "";
+  if (task.status !== "menunggu_persetujuan") return;
+  box.innerHTML = `
+    <div class="task-actions">
+      <button type="button" class="approve-btn" id="approveTaskBtn">Setujui</button>
+      <button type="button" class="reject-btn" id="rejectTaskBtn">Tolak</button>
+    </div>
+    <p id="taskActionError" class="form-error" hidden></p>
+    <div id="rejectForm" class="reject-form" hidden>
+      <label for="rejectReason">Alasan penolakan (wajib)</label>
+      <textarea id="rejectReason" rows="3" placeholder="Tulis alasan penolakan"></textarea>
+      <p id="rejectError" class="form-error" hidden>Alasan wajib diisi.</p>
+      <div class="task-actions">
+        <button type="button" class="reject-btn" id="confirmRejectBtn">Kirim tolakan</button>
+        <button type="button" class="ghost-btn" id="cancelRejectBtn">Batal</button>
+      </div>
+    </div>`;
+  $("approveTaskBtn").onclick = approveCurrentTask;
+  $("rejectTaskBtn").onclick = () => toggleRejectForm(true);
+  $("cancelRejectBtn").onclick = () => toggleRejectForm(false);
+  $("confirmRejectBtn").onclick = submitReject;
+}
+function setActionsBusy(busy){
+  ["approveTaskBtn","rejectTaskBtn","confirmRejectBtn"].forEach(id => {
+    const el = $(id); if (el) el.disabled = busy;
+  });
+}
+async function approveCurrentTask(){
+  const task = boardState.tasks.find(t => t.code === boardState.selectedCode);
+  if (!task) return;
+  setActionsBusy(true);
+  try {
+    const updated = await api("/tasks/" + encodeURIComponent(task.code) + "/approve",
+      {method:"POST", body: JSON.stringify({})});
+    await loadTasks(false);
+    renderTaskDetail(updated);
+    await updateBoardBadge();
+  } catch (e) {
+    const err = $("taskActionError");
+    if (err) {
+      err.textContent = String(e.message).includes("409")
+        ? "Tugas ini sudah berubah. Memuat ulang data terbaru."
+        : "Hub menolak permintaan ini. Coba lagi.";
+      err.hidden = false;
+    }
+    await loadTasks(false);
+  } finally { setActionsBusy(false); }
+}
+async function submitReject(){
+  const task = boardState.tasks.find(t => t.code === boardState.selectedCode);
+  if (!task) return;
+  const reason = $("rejectReason").value.trim();
+  if (!reason) { $("rejectError").hidden = false; return; }
+  $("rejectError").hidden = true;
+  setActionsBusy(true);
+  try {
+    const updated = await api("/tasks/" + encodeURIComponent(task.code) + "/reject",
+      {method:"POST", body: JSON.stringify({reason})});
+    await loadTasks(false);
+    renderTaskDetail(updated);
+    await updateBoardBadge();
+  } catch (e) {
+    const err = $("taskActionError");
+    if (err) { err.textContent = "Hub menolak penolakan ini. Periksa alasan lalu coba lagi."; err.hidden = false; }
+  } finally { setActionsBusy(false); }
+}
+renderBoardChips();
+$("refreshTasksBtn").onclick = () => loadTasks(false);
+$("retryTasksBtn").onclick = () => loadTasks(true);
 
 async function api(path, opts = {}){
   const res = await fetch(store.hub + path, {
@@ -299,8 +681,18 @@ function addMessage(m){
   const el = document.createElement("div");
   el.className = "msg";
   const time = new Date(m.created_at * 1000).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"});
+  const recipients = Array.isArray(m.recipients) ? m.recipients : [];
+  el.dataset.recipients = JSON.stringify(recipients);
+  const rcptHtml = recipients.length
+    ? `<span class="recipients">→ ${recipients.map(r => {
+        const label = r === "semua" ? "@semua" : (r === "owner" ? "owner" : "@" + r);
+        const style = AGENTS.some(a => a[0] === r) ? ` style="color:var(--${esc(r)})"` : "";
+        return `<span class="rcpt"${style}>${esc(label)}</span>`;
+      }).join(" ")}</span>`
+    : "";
+  const authorStyle = AGENTS.some(a => a[0] === m.author) ? ` style="color:var(--${esc(m.author)})"` : "";
   el.innerHTML =
-    `<div class="meta"><b>${esc(m.author)}</b> · ${time}</div>` +
+    `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}</div>` +
     (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
     `<div class="body">${esc(m.body)}</div>` +
     (m.attachment_id ? `<a class="att" href="#" data-att="${m.attachment_id}">Unduh lampiran #${m.attachment_id}</a>` : "") +
@@ -324,6 +716,7 @@ function addMessage(m){
   };
   $("messages").appendChild(el);
   $("messages").scrollTop = $("messages").scrollHeight;
+  applyRecipientFilter();
 }
 
 function addDecision(d){
@@ -358,7 +751,40 @@ function resolveDecision(id, chosen){
     `<div class="done">Dipilih: <b>${esc(chosen)}</b></div>`;
 }
 
+let recipientFilter = "all";
+function renderRecipientChips(){
+  const items = [["all","Semua"],["semua","@semua"],["owner","Owner"],
+                 ...AGENTS.map(([id, name]) => [id, name])];
+  $("recipientChips").innerHTML = items.map(([v, label]) =>
+    `<button type="button" data-value="${v}" aria-pressed="${recipientFilter === v}">${esc(label)}</button>`).join("");
+  $("recipientChips").querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => { recipientFilter = btn.dataset.value; renderRecipientChips(); applyRecipientFilter(); };
+  });
+}
+function applyRecipientFilter(){
+  let visible = 0, total = 0;
+  document.querySelectorAll("#messages .msg").forEach(el => {
+    total++;
+    let rec = [];
+    try { rec = JSON.parse(el.dataset.recipients || "[]"); } catch (e) { rec = []; }
+    const isAgentChip = recipientFilter !== "all" && recipientFilter !== "owner" && recipientFilter !== "semua";
+    const show = recipientFilter === "all"
+      || rec.includes(recipientFilter)
+      || (isAgentChip && rec.includes("semua"));
+    el.hidden = !show;
+    if (show) visible++;
+  });
+  const fe = $("filterEmpty");
+  if (fe) fe.hidden = !(total > 0 && visible === 0);
+}
+renderRecipientChips();
+
 function handleEvent(ev){
+  if (ev.type === "task.created" || ev.type === "task.updated" ||
+      ev.type === "decision.created" || ev.type === "decision.resolved") {
+    updateBoardBadge();
+    if (currentView === "board") loadTasks(false);
+  }
   if (ev.type === "message.created") addMessage(ev.message);
   else if (ev.type === "decision.created") addDecision(ev);
   else if (ev.type === "decision.resolved") resolveDecision(ev.id, ev.chosen);
@@ -389,15 +815,103 @@ async function send(attachmentId){
   const body = $("input").value.trim();
   if (!body && !attachmentId) return;
   await api("/messages", { method: "POST", body: JSON.stringify({
-    body: body || "(lampiran)", author: "sofyan",
+    body: body || "(lampiran)",
     reply_to: replyTo, attachment_id: attachmentId || null }) });
   $("input").value = "";
+  updateRecipientIndicator();
   replyTo = null;
   $("replyBar").classList.remove("on");
 }
 
+const mentionState = {open:false, items:[], active:0, start:0};
+const MENTION_ITEMS = [
+  {id:"semua", label:"@semua", sub:"semua agent"},
+  ...AGENTS.map(([id, name, role]) => ({id, label:"@" + id, sub:`${name} · ${role}`})),
+];
+function closeMentionMenu(){
+  mentionState.open = false;
+  $("mentionMenu").hidden = true;
+  $("input").removeAttribute("aria-activedescendant");
+  $("input").setAttribute("aria-expanded", "false");
+}
+function updateMentionMenu(){
+  const ta = $("input");
+  const upto = ta.value.slice(0, ta.selectionStart);
+  const m = upto.match(/@([A-Za-z0-9_-]*)$/);
+  const prev = m ? upto[upto.length - m[0].length - 1] : null;
+  if (!m || (prev && /[A-Za-z0-9]/.test(prev))) { closeMentionMenu(); return; }
+  const q = m[1].toLowerCase();
+  const items = MENTION_ITEMS.filter(it =>
+    it.id.includes(q) || it.label.toLowerCase().includes(q));
+  if (!items.length) { closeMentionMenu(); return; }
+  mentionState.open = true;
+  mentionState.items = items;
+  mentionState.start = ta.selectionStart - m[0].length;
+  mentionState.active = 0;
+  const menu = $("mentionMenu");
+  menu.innerHTML = items.map((it, i) =>
+    `<li id="mention-opt-${it.id}" role="option" aria-selected="${i === 0}">
+       <span class="mt-id" style="color:var(--${it.id === "semua" ? "text" : it.id})">${esc(it.label)}</span>
+       <span class="mt-sub">${esc(it.sub)}</span>
+     </li>`).join("");
+  menu.hidden = false;
+  menu.querySelectorAll("li").forEach((li, i) => {
+    li.addEventListener("mousedown", e => { e.preventDefault(); selectMention(items[i]); });
+  });
+  ta.setAttribute("aria-expanded", "true");
+  ta.setAttribute("aria-controls", "mentionMenu");
+  ta.setAttribute("aria-activedescendant", "mention-opt-" + items[0].id);
+}
+function selectMention(item){
+  const ta = $("input");
+  const before = ta.value.slice(0, mentionState.start);
+  const after = ta.value.slice(ta.selectionStart);
+  ta.value = before + "@" + item.id + " " + after;
+  const caret = before.length + item.id.length + 2;
+  ta.focus();
+  ta.setSelectionRange(caret, caret);
+  closeMentionMenu();
+  updateRecipientIndicator();
+}
+function updateRecipientIndicator(){
+  const ids = ["semua", ...AGENTS.map(a => a[0])];
+  const found = [];
+  const re = new RegExp("(?:^|\\s)@(" + ids.join("|") + ")\\b", "g");
+  let m;
+  while ((m = re.exec($("input").value)) !== null) {
+    if (!found.includes(m[1])) found.push(m[1]);
+  }
+  $("recipientIndicator").textContent = found.includes("semua")
+    ? "Penerima: semua agent"
+    : found.length
+      ? "Penerima: " + found.map(id => "@" + id).join(", ")
+      : "Penerima: ruang tim, sebut @agent untuk mengarahkan";
+}
+$("input").addEventListener("input", () => { updateMentionMenu(); updateRecipientIndicator(); });
+$("input").addEventListener("keydown", e => {
+  if (!mentionState.open) return;
+  const items = mentionState.items;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    mentionState.active = (mentionState.active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    $("mentionMenu").querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === mentionState.active)));
+    $("input").setAttribute("aria-activedescendant", "mention-opt-" + items[mentionState.active].id);
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    selectMention(items[mentionState.active]);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    closeMentionMenu();
+  }
+});
+$("input").addEventListener("blur", () => setTimeout(closeMentionMenu, 120));
+
 $("sendBtn").onclick = () => send().catch(() => alert("Gagal kirim, hub tidak terjangkau."));
 $("input").addEventListener("keydown", e => {
+  if (mentionState.open) return;
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("sendBtn").click(); }
 });
 $("replyCancel").onclick = () => { replyTo = null; $("replyBar").classList.remove("on"); };
@@ -440,10 +954,12 @@ async function start(){
     const data = await api("/messages?since_id=0&limit=100");
     data.messages.forEach(addMessage);
   } catch (e) { /* websocket akan sinkron ulang */ }
+  updateBoardBadge();
   connect();
 // Polling cadangan 10 detik (websocket jalur utama), berhenti saat jendela
 // tidak terlihat biar tidak nambah beban di laptop kecil.
 setInterval(async()=>{ if(document.hidden) return; try{ const d=await api("/messages?since_id="+lastId+"&limit=100"); d.messages.forEach(m=>{ if(m.id>lastId) addMessage(m); }); window._pollOk=true; $("conn").textContent="terhubung"; $("conn").classList.add("on"); }catch(e){} },10000);
+setInterval(()=>{ if(currentView!=="board" || document.hidden) return; loadTasks(false); },15000);
 }
 
 if (store.hub && store.token) start();
