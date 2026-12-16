@@ -68,8 +68,11 @@
     display:flex;align-items:center;gap:10px}
   .room-head b{font-size:16px}
   .room-title{font-family:var(--serif);font-size:17px;margin:0}
-  .conn{margin-left:auto;color:var(--muted);font-size:12px}
+  .conn{margin-left:auto;color:var(--muted-strong);font-size:13px;font-weight:600;
+    display:inline-flex;align-items:center;gap:7px}
+  .conn::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--danger);flex:none}
   .conn.on{color:var(--sebar)}
+  .conn.on::before{background:var(--sebar)}
   #messages{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
   .msg{max-width:720px}
   .msg .meta{font-size:12px;color:var(--muted);margin-bottom:3px}
@@ -78,7 +81,7 @@
   .msg .quote{border-left:3px solid var(--line);padding:4px 10px;color:var(--muted);
     font-size:13px;margin-bottom:5px;white-space:pre-wrap}
   .msg .att{display:inline-block;margin-top:6px;color:var(--accent);font-size:13px}
-  .msg .reply-btn{background:none;border:0;color:var(--muted-strong);font-size:13px;padding:4px 0;min-height:36px;text-decoration:underline;text-underline-offset:3px}
+  .msg .reply-btn{background:none;border:0;color:var(--muted-strong);font-size:13px;padding:10px 6px;min-height:44px;text-decoration:underline;text-underline-offset:3px}
   .decision{border:1px solid var(--accent);border-radius:12px;padding:14px;max-width:720px;background:var(--panel)}
   .decision p{margin:0 0 10px}
   .decision .opts{display:flex;gap:8px;flex-wrap:wrap}
@@ -95,8 +98,9 @@
   .board-head-spacer{flex:1}
   .board-count{color:var(--muted);font-size:13px}
   #refreshTasksBtn,#retryTasksBtn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 16px;min-height:44px}
-  .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
-  .chips::-webkit-scrollbar{display:none}
+  /* Semua baris chips wrap: scroll horizontal tanpa penanda bikin pilihan
+     terakhir kelihatan tidak ada di 390 (temuan review Rancang/Noir). */
+  .chips{display:flex;flex-wrap:wrap;gap:6px;overflow:visible;padding:2px 2px 10px}
   .chips button{flex:none;background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:44px;font-size:13px}
   .chips button[aria-pressed="true"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
   .board-state{color:var(--muted-strong);text-align:center;margin:auto;max-width:380px;line-height:1.6;padding:24px 8px}
@@ -131,12 +135,14 @@
   .task-card{display:block;width:100%;text-align:left;background:var(--panel);color:var(--text);
     border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:44px}
   .task-card:hover{border-color:var(--line-strong)}
-  .task-card.waiting{border-color:var(--accent)}
+  .task-card.waiting{border-color:var(--accent);background:#eef3fe}
   .task-card .code{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
   .task-card .title{display:block;margin:4px 0 8px;overflow-wrap:anywhere}
   .task-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .status-chip{border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted-strong)}
-  .status-chip[data-status="menunggu_persetujuan"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  /* Badge status netral: biru accent hanya untuk pilihan aktif dan aksi.
+     Penanda menunggu pindah ke outline plus latar tipis kartu. */
+  .status-chip[data-status="menunggu_persetujuan"]{background:var(--panel2);border-color:var(--line-strong);color:var(--muted-strong);font-weight:600}
   .task-card .assignee{font-size:13px;font-weight:600}
   .task-card .updated{color:var(--muted);font-size:12px;margin-left:auto}
   .task-title{font-family:var(--serif);font-size:20px;margin:0 0 6px;overflow-wrap:anywhere}
@@ -288,7 +294,7 @@
 <nav class="tabs" aria-label="Navigasi mobile">
   <button data-tab-btn="tooling" type="button">Tugas</button>
   <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
-  <button data-tab-btn="approve" type="button">Approve</button>
+  <button data-tab-btn="approve" type="button">Persetujuan</button>
 </nav>
 
 <script>

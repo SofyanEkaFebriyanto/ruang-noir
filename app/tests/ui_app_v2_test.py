@@ -384,10 +384,24 @@ class UiAppV2Tests(unittest.TestCase):
     def test_status_chips_wrap_and_badge_neutral(self):
         self._open_board()
         self.page.wait_for_selector(".task-card")
-        wrap = self.page.evaluate("getComputedStyle(document.querySelector('#statusChips')).flexWrap")
-        assert wrap == "wrap", wrap
+        for sel in ("#statusChips", "#assigneeChips"):
+            wrap = self.page.evaluate(f"getComputedStyle(document.querySelector('{sel}')).flexWrap")
+            assert wrap == "wrap", (sel, wrap)
         bg = self.page.evaluate("getComputedStyle(document.querySelector('#boardBadge')).backgroundColor")
         assert bg != "rgb(37, 99, 235)", bg  # bukan biru accent-fill
+        # Badge status di kartu menunggu juga netral, bukan biru filled.
+        chip_bg = self.page.evaluate(
+            "getComputedStyle(document.querySelector(\".task-card .status-chip[data-status='menunggu_persetujuan']\")).backgroundColor")
+        assert chip_bg != "rgb(37, 99, 235)", chip_bg
+        # Di 390 semua chip agent utuh kelihatan, tidak ada yang kepotong kanan.
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        clipped = self.page.evaluate(
+            "[...document.querySelectorAll('#assigneeChips button')]"
+            ".filter(b => b.getBoundingClientRect().right > document.documentElement.clientWidth + 1).length")
+        assert clipped == 0, clipped
+        labels = self.page.evaluate(
+            "[...document.querySelectorAll('#assigneeChips button')].map(b => b.textContent.trim())")
+        assert any("Sebar" in t for t in labels), labels
 
     def test_history_and_audit_labels_human(self):
         self._open_waiting_detail()
