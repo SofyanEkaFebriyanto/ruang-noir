@@ -45,6 +45,40 @@ impl WakeCooldown {
     }
 }
 
+
+/// Prefiks pesan satu arah dari panel Muse eksternal ke Rust lewat perubahan
+/// `document.title` (tanpa membuka izin IPC Tauri ke origin eksternal).
+pub const BRIDGE_PREFIX: &str = "__RN_BRIDGE__:";
+
+pub fn parse_bridge_title(agent: &str, title: &str) -> Option<serde_json::Value> {
+    let raw = title.strip_prefix(BRIDGE_PREFIX)?;
+    let mut val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("agent".to_string(), serde_json::Value::String(agent.to_string()));
+    }
+    Some(val)
+}
+
+pub fn wrap_for_bridge(kind: &str, script: &str) -> String {
+    let kind_json = serde_json::to_string(kind).unwrap_or_else(|_| r#""unknown""#.into());
+    let expr = script.trim().trim_end_matches(';');
+    format!(
+        r#"(() => {{
+  try {{
+    const __raw = ({expr});
+    const __data = typeof __raw === "string" ? JSON.parse(__raw) : __raw;
+    const __prev = document.title;
+    document.title = "{BRIDGE_PREFIX}" + JSON.stringify({{ kind: {kind_json}, data: __data }});
+    setTimeout(() => {{ if (document.title.startsWith("{BRIDGE_PREFIX}")) document.title = __prev; }}, 50);
+  }} catch (__e) {{
+    const __prev = document.title;
+    document.title = "{BRIDGE_PREFIX}" + JSON.stringify({{ kind: {kind_json}, data: {{ ok: false, error: String(__e) }} }});
+    setTimeout(() => {{ if (document.title.startsWith("{BRIDGE_PREFIX}")) document.title = __prev; }}, 50);
+  }}
+}})()"#
+    )
+}
+
 pub fn build_send_script(text: &str, append: bool) -> Result<String, String> {
     let encoded = serde_json::to_string(text).map_err(|e| e.to_string())?;
     Ok(SEND_SCRIPT
@@ -110,7 +144,7 @@ pub async fn probe_panel(app: AppHandle, agent: String) -> Result<(), String> {
     let wv = app
         .get_webview(&format!("panel-{agent}"))
         .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(PROBE_SCRIPT).map_err(|e| e.to_string())
+    wv.eval(&wrap_for_bridge("probe", PROBE_SCRIPT)).map_err(|e| e.to_string())
 }
 
 /// Jalankan pemeriksaan kuota (`fetchSubscriptionAction`) pada panel agent aktif.
@@ -122,7 +156,7 @@ pub async fn check_quota(app: AppHandle, agent: String) -> Result<(), String> {
     let wv = app
         .get_webview(&format!("panel-{agent}"))
         .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(QUOTA_SCRIPT).map_err(|e| e.to_string())
+    wv.eval(&wrap_for_bridge("quota", QUOTA_SCRIPT)).map_err(|e| e.to_string())
 }
 
 /// Jalankan pembacaan daftar tugas terjadwal (cron/watcher) pada panel agent aktif.
@@ -134,7 +168,7 @@ pub async fn check_tasks(app: AppHandle, agent: String) -> Result<(), String> {
     let wv = app
         .get_webview(&format!("panel-{agent}"))
         .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(TASKS_SCRIPT).map_err(|e| e.to_string())
+    wv.eval(&wrap_for_bridge("tasks", TASKS_SCRIPT)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -148,6 +182,23 @@ mod tests {
         assert!(js.contains("const append = false;"));
         assert!(!js.contains("__TEXT__"));
         assert!(!js.contains("__APPEND__"));
+    }
+
+
+    #[test]
+    fn parse_bridge_title_extracts_payload_and_ignores_normal_titles() {
+        assert!(parse_bridge_title("rakit", "Muse").is_none());
+        let parsed = parse_bridge_title("rakit", r#"__RN_BRIDGE__:{"kind":"probe","data":{"loggedIn":true}}"#).unwrap();
+        assert_eq!(parsed["agent"], "rakit");
+        assert_eq!(parsed["kind"], "probe");
+        assert_eq!(parsed["data"]["loggedIn"], true);
+    }
+
+    #[test]
+    fn wrap_for_bridge_embeds_kind_and_prefix() {
+        let wrapped = wrap_for_bridge("quota", "() => '{}'");
+        assert!(wrapped.contains(BRIDGE_PREFIX));
+        assert!(wrapped.contains(r#""quota""#));
     }
 
     #[test]
