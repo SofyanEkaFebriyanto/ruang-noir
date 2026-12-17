@@ -139,6 +139,13 @@ pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_column(conn, "messages", "recipients", "recipients TEXT NOT NULL DEFAULT '[]'")?;
     ensure_column(conn, "attachments", "uploaded_by", "uploaded_by TEXT NOT NULL DEFAULT 'sofyan'")?;
     ensure_column(conn, "decisions", "task_id", "task_id INTEGER")?;
+    ensure_column(conn, "attachments", "content_hash", "content_hash TEXT")?;
+    ensure_column(
+        conn,
+        "attachments",
+        "storage_backend",
+        "storage_backend TEXT NOT NULL DEFAULT 'local'",
+    )?;
 
     let seeds: [(&str, &str, &str, &str, &str, &str, &str, i64); 7] = [
         ("sofyan", "Sofyan", "Pemilik", "#f2f2f0", "owner", r#"["*"]"#, "OW", 0),

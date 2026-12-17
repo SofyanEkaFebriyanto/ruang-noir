@@ -15,6 +15,21 @@ async fn main() {
             .unwrap_or(25)
             * 1024
             * 1024,
+        supabase: match ruang_noir_hub::supabase::config_from_env() {
+            Ok(cfg) => {
+                if cfg.is_some() {
+                    println!("supabase storage aktif untuk lampiran");
+                }
+                cfg
+            }
+            Err(missing) => {
+                eprintln!(
+                    "env supabase tidak lengkap, kurang: {}; lampiran tetap lokal",
+                    missing.join(", ")
+                );
+                None
+            }
+        },
     };
     let addr = std::env::var("HUB_ADDR").unwrap_or_else(|_| "127.0.0.1:8097".into());
     let app = build_app(cfg).expect("gagal membangun hub");

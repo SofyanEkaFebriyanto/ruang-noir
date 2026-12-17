@@ -15,6 +15,7 @@ async fn spawn_with_dir(dir: PathBuf) -> String {
         db_path: dir.join("hub.db"),
         attachments_dir: dir.join("att"),
         admin_token: "admin-secret".into(),
+        supabase: None,
         max_attachment_bytes: 4096,
     };
     let app = build_app(cfg).unwrap();

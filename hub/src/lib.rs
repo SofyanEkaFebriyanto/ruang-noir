@@ -4,6 +4,7 @@ pub mod core;
 pub mod db;
 pub mod mcp;
 pub mod routing;
+pub mod supabase;
 pub mod tasks;
 pub mod ws;
 
@@ -18,6 +19,7 @@ pub struct Config {
     pub attachments_dir: PathBuf,
     pub admin_token: String,
     pub max_attachment_bytes: usize,
+    pub supabase: Option<supabase::SupabaseConfig>,
 }
 
 #[derive(Clone)]
@@ -63,6 +65,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/pairing/redeem", post(api::pairing_redeem_handler))
         .route("/attachments", post(api::upload_attachment_handler))
         .route("/attachments/{id}", get(api::download_attachment_handler))
+        .route("/attachments/{id}/signed-url", get(api::signed_url_attachment_handler))
         .route("/ws", get(ws::ws_handler))
         .route("/mcp", post(mcp::mcp_post).get(mcp::mcp_get).delete(mcp::mcp_delete))
         .layer(tower_http::cors::CorsLayer::permissive())

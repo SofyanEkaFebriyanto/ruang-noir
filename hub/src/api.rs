@@ -552,17 +552,30 @@ pub async fn upload_attachment_handler(
         if data.len() > state.cfg.max_attachment_bytes {
             return Err(CoreError::PayloadTooLarge("lampiran melebihi batas".into()));
         }
-        let stored_name = format!("{}-{}", random_hex(16), filename);
-        std::fs::write(state.cfg.attachments_dir.join(&stored_name), &data)
-            .map_err(|e| CoreError::Internal(e.to_string()))?;
+        let hash = crate::supabase::content_hash(&data);
+        // Supabase bila terkonfigurasi: path immutable terikat content_hash,
+        // kunci hanya di hub. Tanpa env lengkap: penyimpanan lokal lama.
+        let (stored_name, backend) = if let Some(cfg) = &state.cfg.supabase {
+            let path = crate::supabase::object_path(&hash, &filename);
+            crate::supabase::SupabaseStorage::new(cfg.clone())
+                .upload(&path, data.to_vec())
+                .await
+                .map_err(CoreError::Internal)?;
+            (format!("supabase:{path}"), "supabase")
+        } else {
+            let stored_name = format!("{}-{}", random_hex(16), filename);
+            std::fs::write(state.cfg.attachments_dir.join(&stored_name), &data)
+                .map_err(|e| CoreError::Internal(e.to_string()))?;
+            (stored_name, "local")
+        };
         let db = state.db.lock().unwrap();
         db.execute(
-            "INSERT INTO attachments(filename, stored_name, size, uploaded_by, created_at)
-             VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![filename, stored_name, data.len() as i64, uploader, now()],
+            "INSERT INTO attachments(filename, stored_name, size, uploaded_by, created_at, content_hash, storage_backend)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![filename, stored_name, data.len() as i64, uploader, now(), hash, backend],
         )?;
         let id = db.last_insert_rowid();
-        return Ok(Json(serde_json::json!({"id": id, "filename": filename, "size": data.len()})));
+        return Ok(Json(serde_json::json!({"id": id, "filename": filename, "size": data.len(), "content_hash": hash, "storage_backend": backend})));
     }
     Err(CoreError::BadRequest("field file tidak ditemukan".into()))
 }
@@ -585,7 +598,50 @@ pub async fn download_attachment_handler(
         )
         .map_err(|_| CoreError::NotFound("lampiran tidak ditemukan".into()))?
     };
-    let data = std::fs::read(state.cfg.attachments_dir.join(stored_name))
-        .map_err(|_| CoreError::NotFound("file lampiran hilang".into()))?;
+    let data = if let Some(path) = stored_name.strip_prefix("supabase:") {
+        let cfg = state.cfg.supabase.clone().ok_or_else(|| {
+            CoreError::Internal("lampiran supabase tapi env supabase tidak terkonfigurasi".into())
+        })?;
+        crate::supabase::SupabaseStorage::new(cfg)
+            .download(path)
+            .await
+            .map_err(CoreError::Internal)?
+    } else {
+        std::fs::read(state.cfg.attachments_dir.join(stored_name))
+            .map_err(|_| CoreError::NotFound("file lampiran hilang".into()))?
+    };
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response())
+}
+
+/// Signed URL sesaat (5 menit) untuk lampiran Supabase. Tidak disimpan
+/// di mana pun; pemanggil yang berhak saja, sama seperti download.
+pub async fn signed_url_attachment_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let caller = auth_req(&state, &headers)?;
+    let stored_name: String = {
+        let db = state.db.lock().unwrap();
+        if !can_access_attachment(&db, &caller, id)? {
+            return Err(CoreError::Forbidden("tidak berhak mengunduh lampiran ini".into()));
+        }
+        db.query_row(
+            "SELECT stored_name FROM attachments WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .map_err(|_| CoreError::NotFound("lampiran tidak ditemukan".into()))?
+    };
+    let path = stored_name
+        .strip_prefix("supabase:")
+        .ok_or_else(|| CoreError::BadRequest("lampiran lokal tidak punya signed url".into()))?;
+    let cfg = state.cfg.supabase.clone().ok_or_else(|| {
+        CoreError::Internal("lampiran supabase tapi env supabase tidak terkonfigurasi".into())
+    })?;
+    let url = crate::supabase::SupabaseStorage::new(cfg)
+        .signed_url(path, 300)
+        .await
+        .map_err(CoreError::Internal)?;
+    Ok(Json(serde_json::json!({"signed_url": url, "expires_in_secs": 300})))
 }
