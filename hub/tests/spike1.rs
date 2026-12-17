@@ -9,6 +9,7 @@ async fn spawn() -> (String, PathBuf) {
         db_path: dir.join("hub.db"),
         attachments_dir: dir.join("att"),
         admin_token: "admin-secret".into(),
+        supabase: None,
         max_attachment_bytes: 1024,
     };
     let app = build_app(cfg).unwrap();
