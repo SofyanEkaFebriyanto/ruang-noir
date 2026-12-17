@@ -546,6 +546,18 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_selector("#attError:not([hidden])")
         assert "Upload gagal" in self.page.text_content("#attErrorText")
         assert self.page.is_visible("#attRetryBtn")
+        # Hierarki aksi state error: Coba lagi satu-satunya primer,
+        # Kirim lampiran nonaktif netral, Batal aktif putih berbingkai.
+        assert self.page.is_disabled("#fileSendBtn")
+        assert not self.page.is_disabled("#fileCancelBtn")
+        styles = self.page.evaluate("""() => {
+          const bg = id => getComputedStyle(document.querySelector(id)).backgroundColor;
+          return {retry: bg("#attRetryBtn"), send: bg("#fileSendBtn"),
+                  cancel: bg("#fileCancelBtn")};
+        }""")
+        assert styles["retry"] == "rgb(37, 99, 235)", styles
+        assert styles["send"] != "rgb(37, 99, 235)", styles
+        assert styles["cancel"] == "rgb(255, 255, 255)", styles
         self.server.state["fail_upload"] = False
         self.page.click("#attRetryBtn")
         self.page.wait_for_function(

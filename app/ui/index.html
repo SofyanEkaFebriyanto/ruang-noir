@@ -232,7 +232,7 @@
   .file-tray button{flex:none;border-radius:8px;padding:0 16px;min-height:44px;font-weight:600}
   #fileSendBtn{transition:none;background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
   #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--hover);color:var(--muted);border:1px solid var(--line);transition:none}
-  #fileCancelBtn{background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
+  #fileCancelBtn{transition:none;background:#fff;color:var(--text);border:1px solid var(--line-strong)}
   .upload-progress{margin-bottom:10px}
   .upload-progress .up-label{font-size:13px;color:var(--muted-strong);margin:0 0 6px}
   .upload-track{height:8px;border-radius:4px;background:var(--hover);overflow:hidden}
@@ -241,8 +241,8 @@
     border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--panel)}
   .att-error p{margin:0;color:var(--danger);font-size:13px;flex:1;min-width:180px;line-height:1.45}
   .att-error button{border-radius:8px;padding:0 14px;min-height:44px;font-weight:600}
-  #attRetryBtn{background:var(--panel);color:var(--danger);border:1px solid var(--danger)}
-  #attErrorClose{background:none;border:0;color:var(--muted-strong);min-width:44px}
+  #attRetryBtn{transition:none;background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #attErrorClose{background:var(--panel);border:1px solid var(--line-strong);color:var(--text);min-width:44px}
   #roomView{position:relative}
   #dropOverlay{position:absolute;inset:10px;z-index:40;display:none;align-items:center;
     justify-content:center;border:2px dashed var(--accent);border-radius:14px;
@@ -1158,8 +1158,19 @@ function showAttError(msg, retryFn){
   attRetryFn = retryFn || null;
   $("attRetryBtn").hidden = !retryFn;
   $("attError").hidden = false;
+  /* State error upload: Coba lagi satu-satunya aksi primer. Kirim
+     lampiran di tray dinonaktifkan netral selama error tampil supaya
+     tidak ada dua tombol primer bersaing, Batal tetap aktif putih
+     berbingkai buat membuang file. */
+  const sendBtn = $("fileSendBtn"), cancelBtn = $("fileCancelBtn");
+  if (retryFn && sendBtn) sendBtn.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = false;
 }
-function hideAttError(){ $("attError").hidden = true; attRetryFn = null; }
+function hideAttError(){
+  $("attError").hidden = true; attRetryFn = null;
+  const sendBtn = $("fileSendBtn");
+  if (sendBtn && pendingFile && $("uploadProgress").hidden) sendBtn.disabled = false;
+}
 $("attErrorClose").onclick = hideAttError;
 $("attRetryBtn").onclick = () => { const fn = attRetryFn; hideAttError(); if (fn) fn(); };
 function clearPendingFile(){
@@ -1195,7 +1206,7 @@ function stageFile(file){
   $("fileTray").hidden = false;
   $("sendBtn").disabled = true;
   $("fileSendBtn").onclick = uploadPendingFile;
-  $("fileCancelBtn").onclick = clearPendingFile;
+  $("fileCancelBtn").onclick = () => { hideAttError(); clearPendingFile(); };
   $("fileSendBtn").focus();
 }
 function uploadPendingFile(){
