@@ -121,11 +121,11 @@
   textarea::placeholder{color:var(--muted);opacity:1}
   textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
-  .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  .send{transition:none;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
   /* Tray lampiran aktif: Kirim lampiran satu-satunya aksi utama, Kirim
      composer nonaktif netral sampai tray dikirim atau dibatalkan. */
-  .send:disabled{background:var(--panel2);color:var(--muted-strong);
-    border:1px solid var(--line-strong)}
+  .send:disabled{background:var(--hover);color:var(--muted);
+    border:1px solid var(--line);transition:none}
   .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
@@ -230,8 +230,8 @@
     border:1px solid var(--line)}
   .file-tray .att-meta{flex:1;min-width:0}
   .file-tray button{flex:none;border-radius:8px;padding:0 16px;min-height:44px;font-weight:600}
-  #fileSendBtn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
-  #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--panel2);color:var(--muted-strong);border:1px solid var(--line-strong)}
+  #fileSendBtn{transition:none;background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--hover);color:var(--muted);border:1px solid var(--line);transition:none}
   #fileCancelBtn{background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
   .upload-progress{margin-bottom:10px}
   .upload-progress .up-label{font-size:13px;color:var(--muted-strong);margin:0 0 6px}
@@ -246,14 +246,19 @@
   #roomView{position:relative}
   #dropOverlay{position:absolute;inset:10px;z-index:40;display:none;align-items:center;
     justify-content:center;border:2px dashed var(--accent);border-radius:14px;
-    background:rgba(238,243,254,.92);color:var(--text);font-weight:600;font-size:16px;
+    background:rgba(250,249,247,.985);color:var(--text);font-weight:600;font-size:16px;
     pointer-events:none;text-align:center;padding:20px}
   body.dragging #dropOverlay{display:flex}
   @media (prefers-reduced-motion: reduce){#uploadBar{transition:none}}
   @media (max-width:700px){
-    .file-tray{flex-wrap:wrap}
-    .file-tray .att-meta{flex:1 1 150px}
-    .file-tray button{flex:1 1 120px}
+    .file-tray{flex-wrap:wrap;gap:10px}
+    .file-tray img{width:44px;height:44px}
+    .file-tray .att-meta{flex:1 1 calc(100% - 54px)}
+    .file-tray:not(:has(img)) .att-meta{flex-basis:100%}
+    .file-tray button{flex:1 1 0;min-width:0}
+    .att-error p{flex:1 1 100%}
+    .att-error button{flex:1 1 0;min-width:0}
+    #attErrorClose{border:1px solid var(--line-strong);color:var(--text)}
     .att-card{max-width:100%}
   }
   @media (prefers-reduced-motion: reduce){
