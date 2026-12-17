@@ -231,6 +231,7 @@
   .file-tray .att-meta{flex:1;min-width:0}
   .file-tray button{flex:none;border-radius:8px;padding:0 16px;min-height:44px;font-weight:600}
   #fileSendBtn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--panel2);color:var(--muted-strong);border:1px solid var(--line-strong)}
   #fileCancelBtn{background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
   .upload-progress{margin-bottom:10px}
   .upload-progress .up-label{font-size:13px;color:var(--muted-strong);margin:0 0 6px}
@@ -1206,7 +1207,9 @@ function uploadPendingFile(){
   $("uploadTrack").setAttribute("aria-valuenow", "0");
   $("uploadLabel").textContent = "Mengunggah " + file.name + " (" + fmtSize(file.size) + ")";
   const sendBtn = $("fileSendBtn");
+  const cancelBtn = $("fileCancelBtn");
   if (sendBtn) sendBtn.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
   xhr.upload.onprogress = e => {
     if (!e.lengthComputable) return;
     const pct = Math.round(e.loaded / e.total * 100);
@@ -1217,6 +1220,7 @@ function uploadPendingFile(){
   xhr.onload = async () => {
     $("uploadProgress").hidden = true;
     if (sendBtn) sendBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
     if (xhr.status < 200 || xhr.status >= 300) {
       showAttError(xhr.status === 413
         ? "Hub menolak lampiran karena melebihi batas ukuran. Batasnya 25 MB."
@@ -1237,6 +1241,7 @@ function uploadPendingFile(){
   xhr.onerror = () => {
     $("uploadProgress").hidden = true;
     if (sendBtn) sendBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
     showAttError("Upload gagal, hub tidak terjangkau. Periksa koneksi lalu coba lagi.", uploadPendingFile);
   };
   xhr.send(form);
