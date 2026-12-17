@@ -122,6 +122,10 @@
   textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  /* Tray lampiran aktif: Kirim lampiran satu-satunya aksi utama, Kirim
+     composer nonaktif netral sampai tray dikirim atau dibatalkan. */
+  .send:disabled{background:var(--panel2);color:var(--muted-strong);
+    border:1px solid var(--line-strong)}
   .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
@@ -197,6 +201,61 @@
      Lebar sama dengan panel_geometry di Rust. */
   button,.agent,.nav-item{transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out}
   button:active{transform:scale(.97)}
+
+  /* Lampiran: kartu file dan preview gambar. Radius kecil mengikuti
+     bahasa UI V2, garis tegas untuk kartu, bukan pill di semua tempat. */
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .att-card{display:flex;align-items:center;gap:12px;margin-top:8px;max-width:420px;
+    background:var(--panel);border:1px solid var(--line-strong);border-radius:10px;
+    padding:10px 12px;min-height:56px;width:100%;text-align:left;color:var(--text)}
+  .att-card:hover{border-color:var(--accent);background:var(--panel2)}
+  .att-ext{flex:none;font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--muted-strong);
+    border:1px solid var(--line-strong);border-radius:6px;padding:6px 7px;background:var(--panel2)}
+  .att-meta{min-width:0;flex:1}
+  .att-name{display:block;font-weight:600;font-size:14px;overflow-wrap:anywhere;line-height:1.35}
+  .att-size{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+  .att-dl{flex:none;color:var(--accent);font-size:13px;font-weight:600}
+  .att-img-btn{display:block;width:fit-content;margin-top:8px;padding:0;border:1px solid var(--line-strong);
+    border-radius:10px;background:var(--panel2);overflow:hidden;max-width:min(340px,100%);
+    min-height:44px;text-align:left}
+  .att-img{display:block;max-width:100%;max-height:320px;width:auto;height:auto;margin:0 auto}
+  .att-img-cap{display:block;padding:8px 12px;color:var(--muted-strong);font-size:12px;background:var(--panel)}
+  .att-loading{margin-top:8px;color:var(--muted);font-size:13px}
+  .att-err{margin-top:8px;color:var(--danger);font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .att-err button{background:var(--panel);color:var(--danger);border:1px solid var(--danger);
+    border-radius:8px;padding:0 14px;min-height:44px;font-weight:600}
+  .file-tray{display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);
+    border-radius:10px;background:var(--panel2);padding:10px 12px;margin-bottom:10px}
+  .file-tray img{width:52px;height:52px;object-fit:cover;border-radius:8px;flex:none;
+    border:1px solid var(--line)}
+  .file-tray .att-meta{flex:1;min-width:0}
+  .file-tray button{flex:none;border-radius:8px;padding:0 16px;min-height:44px;font-weight:600}
+  #fileSendBtn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--panel2);color:var(--muted-strong);border:1px solid var(--line-strong)}
+  #fileCancelBtn{background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
+  .upload-progress{margin-bottom:10px}
+  .upload-progress .up-label{font-size:13px;color:var(--muted-strong);margin:0 0 6px}
+  .upload-track{height:8px;border-radius:4px;background:var(--hover);overflow:hidden}
+  #uploadBar{height:100%;width:0;background:var(--accent-fill);transition:width 160ms ease-out}
+  .att-error{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--danger);
+    border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--panel)}
+  .att-error p{margin:0;color:var(--danger);font-size:13px;flex:1;min-width:180px;line-height:1.45}
+  .att-error button{border-radius:8px;padding:0 14px;min-height:44px;font-weight:600}
+  #attRetryBtn{background:var(--panel);color:var(--danger);border:1px solid var(--danger)}
+  #attErrorClose{background:none;border:0;color:var(--muted-strong);min-width:44px}
+  #roomView{position:relative}
+  #dropOverlay{position:absolute;inset:10px;z-index:40;display:none;align-items:center;
+    justify-content:center;border:2px dashed var(--accent);border-radius:14px;
+    background:rgba(238,243,254,.92);color:var(--text);font-weight:600;font-size:16px;
+    pointer-events:none;text-align:center;padding:20px}
+  body.dragging #dropOverlay{display:flex}
+  @media (prefers-reduced-motion: reduce){#uploadBar{transition:none}}
+  @media (max-width:700px){
+    .file-tray{flex-wrap:wrap}
+    .file-tray .att-meta{flex:1 1 150px}
+    .file-tray button{flex:1 1 120px}
+    .att-card{max-width:100%}
+  }
   @media (prefers-reduced-motion: reduce){
     button,.agent,.nav-item,.task-card,.task-chip{transition:none}
     button:active{transform:none}
@@ -246,10 +305,24 @@
       </div>
     </div>
     <div class="chips recipient-chips" id="recipientChips" role="group" aria-label="Filter penerima pesan"></div>
+    <div id="dropOverlay" aria-hidden="true">Lepaskan file untuk melampirkan, maksimal 25 MB</div>
     <div id="messages"><div class="empty" id="empty">Belum ada pesan. Lempar tugas pertama ke tim, sebut agent-nya pakai @rakit, @gaet, @kulik, @sebar, @noir, atau @rancang.</div><div class="empty" id="filterEmpty" hidden>Tidak ada pesan untuk filter penerima ini.</div></div>
     <div class="composer">
       <div class="reply-bar" id="replyBar"><span id="replyText"></span><button id="replyCancel" type="button">Batal</button></div>
       <p id="recipientIndicator" class="recipient-indicator" aria-live="polite">Penerima: ruang tim, sebut @agent untuk mengarahkan</p>
+      <div id="attError" class="att-error" role="alert" hidden>
+        <p id="attErrorText"></p>
+        <button id="attRetryBtn" type="button" hidden>Coba lagi</button>
+        <button id="attErrorClose" type="button" aria-label="Tutup pesan error">Tutup</button>
+      </div>
+      <div id="fileTray" class="file-tray" hidden></div>
+      <div id="uploadProgress" class="upload-progress" hidden>
+        <p class="up-label" id="uploadLabel">Mengunggah lampiran</p>
+        <div class="upload-track" role="progressbar" aria-label="Progress unggah lampiran"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="uploadTrack">
+          <div id="uploadBar"></div>
+        </div>
+      </div>
       <ul id="mentionMenu" class="mention-menu" role="listbox" aria-label="Saran mention" hidden></ul>
       <div class="composer-row">
         <button class="attach" id="attachBtn" type="button">Lampiran</button>
@@ -692,6 +765,71 @@ async function api(path, opts = {}){
   return res.json();
 }
 
+
+/* Lampiran fase 1: batas 25 MB keputusan Sofyan. Metadata nama, ukuran,
+   dan mime datang dari payload pesan hub, bukan ditebak dari id. */
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+function fmtSize(n){
+  if (n == null || isNaN(n)) return "ukuran tidak diketahui";
+  if (n < 1024) return n + " B";
+  const units = ["KB","MB","GB"]; let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(v >= 100 ? 0 : 1).replace(".", ",") + " " + units[i];
+}
+function attName(m){ return m.attachment_filename || ("lampiran-" + m.attachment_id); }
+function attMime(m){
+  if (m.attachment_mime) return m.attachment_mime;
+  const ext = (attName(m).split(".").pop() || "").toLowerCase();
+  return {png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",gif:"image/gif",
+          webp:"image/webp",svg:"image/svg+xml",avif:"image/avif"}[ext] || "";
+}
+function isImageAtt(m){ return attMime(m).startsWith("image/"); }
+function attExt(name){
+  const parts = String(name).split(".");
+  return parts.length > 1 ? parts.pop().slice(0, 5).toUpperCase() : "FILE";
+}
+async function fetchAttachmentBlob(id){
+  const res = await fetch(store.hub + "/attachments/" + id,
+    { headers: { "Authorization": "Bearer " + store.token } });
+  if (!res.ok) throw new Error("hub balas " + res.status);
+  return res.blob();
+}
+async function downloadAttachment(m, host){
+  host.querySelector(".att-err")?.remove();
+  try {
+    const blob = await fetchAttachmentBlob(m.attachment_id);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = attName(m);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) {
+    const err = document.createElement("div");
+    err.className = "att-err";
+    err.setAttribute("role", "alert");
+    err.innerHTML = `<span>Unduh gagal, hub tidak terjangkau atau lampiran hilang.</span>
+      <button type="button">Coba lagi</button>`;
+    err.querySelector("button").onclick = () => downloadAttachment(m, host);
+    host.appendChild(err);
+  }
+}
+function attachmentHtml(m){
+  if (!m.attachment_id) return "";
+  const name = attName(m), size = fmtSize(m.attachment_size);
+  if (isImageAtt(m)) {
+    return `<button type="button" class="att-img-btn" data-att-img="${m.attachment_id}"
+      aria-label="Unduh gambar ${esc(name)} ukuran penuh">
+      <span class="att-loading">Memuat preview ${esc(name)}</span>
+      <span class="att-img-cap">${esc(name)} · ${size} · klik untuk unduh penuh</span></button>`;
+  }
+  return `<button type="button" class="att-card" data-att-card="${m.attachment_id}"
+    aria-label="Unduh lampiran ${esc(name)}">
+    <span class="att-ext">${esc(attExt(name))}</span>
+    <span class="att-meta"><span class="att-name">${esc(name)}</span>
+    <span class="att-size">${size}</span></span>
+    <span class="att-dl">Unduh</span></button>`;
+}
+
 function esc(s){ const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
 
 function addMessage(m){
@@ -716,11 +854,16 @@ function addMessage(m){
   const authorStyle = AGENTS.some(a => a[0] === m.author) ? ` style="color:var(--${esc(m.author)})"` : "";
   const roomTag = el.dataset.room !== "tim"
     ? `<span class="room-tag">#${esc(el.dataset.room)}</span>` : "";
+  /* Body "(lampiran)" cuma placeholder kirim tanpa caption; preview dan
+     kartu file sudah menjelaskan dirinya, jangan tampilkan di atasnya.
+     Caption asli tetap tampil. */
+  const bodyText = (m.body || "").trim();
+  const showBody = bodyText && !(m.attachment_id && bodyText === "(lampiran)");
   el.innerHTML =
     `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}${roomTag}</div>` +
     (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
-    `<div class="body">${esc(m.body)}</div>` +
-    (m.attachment_id ? `<a class="att" href="#" data-att="${m.attachment_id}">Unduh lampiran #${m.attachment_id}</a>` : "") +
+    (showBody ? `<div class="body">${esc(m.body)}</div>` : "") +
+    attachmentHtml(m) +
     `<br><button class="reply-btn" type="button">Balas</button>`;
   el.querySelector(".reply-btn").onclick = () => {
     replyTo = m.id;
@@ -728,17 +871,23 @@ function addMessage(m){
     $("replyBar").classList.add("on");
     $("input").focus();
   };
-  const att = el.querySelector("[data-att]");
-  if (att) att.onclick = async e => {
-    e.preventDefault();
-    const res = await fetch(store.hub + "/attachments/" + m.attachment_id,
-      { headers: { "Authorization": "Bearer " + store.token } });
-    const blob = await res.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "lampiran-" + m.attachment_id;
-    a.click();
-  };
+  const card = el.querySelector("[data-att-card]");
+  if (card) card.onclick = () => downloadAttachment(m, el);
+  const imgBtn = el.querySelector("[data-att-img]");
+  if (imgBtn) {
+    imgBtn.onclick = () => downloadAttachment(m, el);
+    fetchAttachmentBlob(m.attachment_id).then(blob => {
+      const img = document.createElement("img");
+      img.className = "att-img";
+      img.alt = "Preview " + attName(m);
+      img.src = URL.createObjectURL(blob);
+      imgBtn.querySelector(".att-loading")?.replaceWith(img);
+      $("messages").scrollTop = $("messages").scrollHeight;
+    }).catch(() => {
+      const load = imgBtn.querySelector(".att-loading");
+      if (load) load.textContent = "Preview gagal dimuat. Klik untuk coba unduh " + attName(m) + ".";
+    });
+  }
   $("messages").appendChild(el);
   $("messages").scrollTop = $("messages").scrollHeight;
   applyRecipientFilter();
@@ -995,21 +1144,143 @@ $("input").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("sendBtn").click(); }
 });
 $("replyCancel").onclick = () => { replyTo = null; $("replyBar").classList.remove("on"); };
-$("attachBtn").onclick = () => $("fileInput").click();
-$("fileInput").onchange = async () => {
-  const file = $("fileInput").files[0];
+/* Alur lampiran composer: pilih, seret, atau tempel file dulu, lihat
+   nama dan ukurannya, baru kirim. Upload pakai XMLHttpRequest supaya
+   progress-nya angka nyata dari jaringan, bukan animasi. */
+let pendingFile = null, pendingThumbUrl = null, attRetryFn = null;
+function showAttError(msg, retryFn){
+  $("attErrorText").textContent = msg;
+  attRetryFn = retryFn || null;
+  $("attRetryBtn").hidden = !retryFn;
+  $("attError").hidden = false;
+}
+function hideAttError(){ $("attError").hidden = true; attRetryFn = null; }
+$("attErrorClose").onclick = hideAttError;
+$("attRetryBtn").onclick = () => { const fn = attRetryFn; hideAttError(); if (fn) fn(); };
+function clearPendingFile(){
+  pendingFile = null;
+  $("sendBtn").disabled = false;
+  if (pendingThumbUrl) URL.revokeObjectURL(pendingThumbUrl);
+  pendingThumbUrl = null;
+  $("fileTray").hidden = true;
+  $("fileTray").innerHTML = "";
+  $("fileInput").value = "";
+}
+function stageFile(file){
   if (!file) return;
+  hideAttError();
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    showAttError("File " + file.name + " ukurannya " + fmtSize(file.size) +
+      ", melebihi batas lampiran 25 MB. Pilih file yang lebih kecil.");
+    return;
+  }
+  clearPendingFile();
+  pendingFile = file;
+  const isImg = (file.type || "").startsWith("image/");
+  let thumb = "";
+  if (isImg) {
+    pendingThumbUrl = URL.createObjectURL(file);
+    thumb = `<img src="${pendingThumbUrl}" alt="Preview ${esc(file.name)}">`;
+  }
+  $("fileTray").innerHTML = thumb +
+    `<span class="att-meta"><span class="att-name" id="fileTrayName">${esc(file.name)}</span>
+     <span class="att-size" id="fileTraySize">${fmtSize(file.size)}${isImg ? " · gambar" : ""}</span></span>
+     <button id="fileSendBtn" type="button">Kirim lampiran</button>
+     <button id="fileCancelBtn" type="button">Batal</button>`;
+  $("fileTray").hidden = false;
+  $("sendBtn").disabled = true;
+  $("fileSendBtn").onclick = uploadPendingFile;
+  $("fileCancelBtn").onclick = clearPendingFile;
+  $("fileSendBtn").focus();
+}
+function uploadPendingFile(){
+  const file = pendingFile;
+  if (!file) return;
+  hideAttError();
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(store.hub + "/attachments", {
-    method: "POST",
-    headers: { "Authorization": "Bearer " + store.token },
-    body: form
-  });
-  if (!res.ok) { alert("Lampiran ditolak hub, status " + res.status); return; }
-  const up = await res.json();
-  await send(up.id);
-};
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", store.hub + "/attachments");
+  xhr.setRequestHeader("Authorization", "Bearer " + store.token);
+  $("uploadProgress").hidden = false;
+  $("uploadBar").style.width = "0%";
+  $("uploadTrack").setAttribute("aria-valuenow", "0");
+  $("uploadLabel").textContent = "Mengunggah " + file.name + " (" + fmtSize(file.size) + ")";
+  const sendBtn = $("fileSendBtn");
+  const cancelBtn = $("fileCancelBtn");
+  if (sendBtn) sendBtn.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const pct = Math.round(e.loaded / e.total * 100);
+    $("uploadBar").style.width = pct + "%";
+    $("uploadTrack").setAttribute("aria-valuenow", String(pct));
+    $("uploadLabel").textContent = "Mengunggah " + file.name + " · " + pct + "% dari " + fmtSize(file.size);
+  };
+  xhr.onload = async () => {
+    $("uploadProgress").hidden = true;
+    if (sendBtn) sendBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (xhr.status < 200 || xhr.status >= 300) {
+      showAttError(xhr.status === 413
+        ? "Hub menolak lampiran karena melebihi batas ukuran. Batasnya 25 MB."
+        : "Upload gagal, hub balas status " + xhr.status + ". File belum terkirim.",
+        uploadPendingFile);
+      return;
+    }
+    let up;
+    try { up = JSON.parse(xhr.responseText); }
+    catch (e) { showAttError("Upload selesai tapi balasan hub tidak terbaca. Coba lagi.", uploadPendingFile); return; }
+    try {
+      await send(up.id);
+      clearPendingFile();
+    } catch (e) {
+      showAttError("File terunggah tapi pesan gagal terkirim ke hub. Coba kirim lagi.", uploadPendingFile);
+    }
+  };
+  xhr.onerror = () => {
+    $("uploadProgress").hidden = true;
+    if (sendBtn) sendBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    showAttError("Upload gagal, hub tidak terjangkau. Periksa koneksi lalu coba lagi.", uploadPendingFile);
+  };
+  xhr.send(form);
+}
+$("attachBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = () => stageFile($("fileInput").files[0]);
+/* Seret file ke area ruang tim. Counter supaya overlay tidak berkedip
+   saat pointer melewati elemen anak. */
+let dragDepth = 0;
+const roomViewEl = $("roomView");
+roomViewEl.addEventListener("dragenter", e => {
+  if (![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault(); dragDepth++;
+  document.body.classList.add("dragging");
+});
+roomViewEl.addEventListener("dragover", e => {
+  if ([...e.dataTransfer.types].includes("Files")) e.preventDefault();
+});
+roomViewEl.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) document.body.classList.remove("dragging");
+});
+roomViewEl.addEventListener("drop", e => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+  stageFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+});
+/* Tempel gambar dari clipboard langsung jadi lampiran siap kirim. */
+$("input").addEventListener("paste", e => {
+  const items = [...(e.clipboardData?.items || [])];
+  const img = items.find(i => i.type.startsWith("image/"));
+  if (!img) return;
+  const file = img.getAsFile();
+  if (!file) return;
+  e.preventDefault();
+  const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+  stageFile(new File([file], "tempelan-" + Date.now() + "." + ext, { type: file.type }));
+});
 
 $("pairBtn").onclick = async () => {
   const hub = $("hubUrl").value.trim().replace(/\/$/, "");

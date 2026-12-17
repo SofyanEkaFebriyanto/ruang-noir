@@ -38,6 +38,8 @@ def default_state():
              "target_id": "rakit", "detail": {}, "created_at": 1768055000},
         ],
         "posted_messages": [], "approvals": [], "rejects": [],
+        "uploads": [], "fail_upload": False, "slow_upload": False,
+        "fail_download": False,
         "fail_tasks": False, "approve_conflict": False,
     }
 
@@ -67,6 +69,12 @@ class StubHandler(BaseHTTPRequestHandler):
             self._json({"tasks": tasks})
         elif u.path == "/audit":
             self._json({"audit": st["audit"]})
+        elif u.path.startswith("/attachments/"):
+            if st["fail_download"]: return self._json({"error": "hilang"}, 404)
+            import base64
+            png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=")
+            self.send_response(200); self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png))); self.end_headers(); self.wfile.write(png)
         elif u.path == "/rooms":
             rooms = {}
             for m in st["messages"]:
@@ -76,7 +84,19 @@ class StubHandler(BaseHTTPRequestHandler):
                                    "last_message_id": 0} for r, n in rooms.items()]})
         else: self._json({"error": "tidak ditemukan"}, 404)
     def do_POST(self):
-        u = urlparse(self.path); st = self.server.state; body = self._body()
+        u = urlparse(self.path); st = self.server.state
+        if u.path == "/attachments":
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n)
+            if st["slow_upload"]:
+                import time; time.sleep(1.2)
+            if st["fail_upload"]: return self._json({"error": "gagal"}, 500)
+            import re
+            m = re.search(rb'filename="([^"]*)"', raw)
+            name = m.group(1).decode() if m else "file"
+            st["uploads"].append({"filename": name, "bytes": len(raw)})
+            return self._json({"id": 77, "filename": name, "size": len(raw)})
+        body = self._body()
         if u.path == "/messages":
             st["posted_messages"].append(body); return self._json({"id": 999})
         parts = u.path.strip("/").split("/")
@@ -455,6 +475,144 @@ class UiAppV2Tests(unittest.TestCase):
         self.page.wait_for_timeout(300)
         sent = self.server.state["posted_messages"]
         assert sent and sent[-1].get("room") == "saas-katalog-wa", sent
+
+    def _att_msg(self, id, filename, size, mime):
+        m = self._msg(id, "rakit", "(lampiran)", ["sofyan"])
+        m.update({"attachment_id": id + 100, "attachment_filename": filename,
+                  "attachment_size": size, "attachment_mime": mime})
+        return m
+
+    def test_attachment_image_preview_and_file_card(self):
+        captioned = self._att_msg(3, "dengan-caption.png", 102400, "image/png")
+        captioned["body"] = "ini caption asli"
+        self._reload_with_messages([
+            self._att_msg(1, "foto-board.png", 204800, "image/png"),
+            self._att_msg(2, "laporan-final.pdf", 1536000, "application/pdf"),
+            captioned,
+        ])
+        # Placeholder "(lampiran)" tidak tampil di atas preview; caption asli tampil.
+        bodies = [b.inner_text() for b in self.page.query_selector_all(".msg .body")]
+        assert "(lampiran)" not in bodies, bodies
+        assert "ini caption asli" in bodies, bodies
+        self.page.wait_for_selector(".att-img")
+        cap = self.page.text_content(".att-img-cap")
+        assert "foto-board.png" in cap and "200 KB" in cap, cap
+        card = self.page.text_content(".att-card")
+        assert "laporan-final.pdf" in card and "1,5 MB" in card and "PDF" in card, card
+
+    def test_select_file_tray_progress_and_send(self):
+        self.server.state["slow_upload"] = True
+        self.page.set_input_files("#fileInput", {
+            "name": "catatan.txt", "mimeType": "text/plain",
+            "buffer": b"isi catatan tim" * 100})
+        self.page.wait_for_selector("#fileTray:not([hidden])")
+        # Tray aktif: Kirim composer nonaktif, Kirim lampiran aksi utama.
+        assert self.page.is_disabled("#sendBtn")
+        assert "catatan.txt" in self.page.text_content("#fileTrayName")
+        assert "KB" in self.page.text_content("#fileTraySize")
+        self.page.click("#fileSendBtn")
+        self.page.wait_for_selector("#uploadProgress:not([hidden])")
+        label = self.page.text_content("#uploadLabel")
+        assert "catatan.txt" in label, label
+        self.page.wait_for_function(
+            "() => document.querySelector('#fileTray').hidden", timeout=5000)
+        sent = self.server.state["posted_messages"]
+        assert sent and sent[-1].get("attachment_id") == 77, sent
+        assert self.server.state["uploads"][0]["filename"] == "catatan.txt"
+        assert not self.page.is_disabled("#sendBtn")
+
+    def test_oversize_file_inline_error_no_alert(self):
+        dialogs = []
+        self.page.on("dialog", lambda d: dialogs.append(d.message))
+        self.page.evaluate("""() => {
+          const f = new File([new Uint8Array(26 * 1024 * 1024)], "raksasa.zip",
+                             {type: "application/zip"});
+          stageFile(f);
+        }""")
+        self.page.wait_for_selector("#attError:not([hidden])")
+        err = self.page.text_content("#attErrorText")
+        assert "25 MB" in err and "raksasa.zip" in err, err
+        assert self.page.is_hidden("#fileTray")
+        assert dialogs == [], dialogs
+        self.page.click("#attErrorClose")
+        assert self.page.is_hidden("#attError")
+
+    def test_upload_failure_inline_error_and_retry(self):
+        self.server.state["fail_upload"] = True
+        self.page.set_input_files("#fileInput", {
+            "name": "data.json", "mimeType": "application/json", "buffer": b"{}"})
+        self.page.wait_for_selector("#fileTray:not([hidden])")
+        self.page.click("#fileSendBtn")
+        self.page.wait_for_selector("#attError:not([hidden])")
+        assert "Upload gagal" in self.page.text_content("#attErrorText")
+        assert self.page.is_visible("#attRetryBtn")
+        self.server.state["fail_upload"] = False
+        self.page.click("#attRetryBtn")
+        self.page.wait_for_function(
+            "() => document.querySelector('#fileTray').hidden", timeout=5000)
+        assert self.server.state["posted_messages"][-1].get("attachment_id") == 77
+
+    def test_drag_drop_stages_file_with_overlay(self):
+        self.page.evaluate("""() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File(["halo"], "seret.txt", {type: "text/plain"}));
+          const view = document.querySelector("#roomView");
+          view.dispatchEvent(new DragEvent("dragenter", {bubbles: true, dataTransfer: dt}));
+          window._dt = dt;
+        }""")
+        assert self.page.evaluate(
+            "() => getComputedStyle(document.querySelector('#dropOverlay')).display") == "flex"
+        self.page.evaluate("""() => {
+          document.querySelector("#roomView").dispatchEvent(
+            new DragEvent("drop", {bubbles: true, dataTransfer: window._dt}));
+        }""")
+        self.page.wait_for_selector("#fileTray:not([hidden])")
+        assert "seret.txt" in self.page.text_content("#fileTrayName")
+        assert not self.page.evaluate(
+            "() => document.body.classList.contains('dragging')")
+
+    def test_paste_image_stages_attachment(self):
+        self.page.evaluate("""() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([new Uint8Array([137,80,78,71])], "x.png",
+                                {type: "image/png"}));
+          document.querySelector("#input").dispatchEvent(
+            new ClipboardEvent("paste", {bubbles: true, clipboardData: dt}));
+        }""")
+        self.page.wait_for_selector("#fileTray:not([hidden])")
+        name = self.page.text_content("#fileTrayName")
+        assert name.startswith("tempelan-") and name.endswith(".png"), name
+        assert self.page.query_selector("#fileTray img") is not None
+
+    def test_download_failure_inline_retry(self):
+        self.server.state["fail_download"] = True
+        self._reload_with_messages([
+            self._att_msg(1, "arsip.zip", 5120, "application/zip")])
+        self.page.wait_for_selector(".att-card")
+        self.page.click(".att-card")
+        self.page.wait_for_selector(".att-err")
+        assert "Unduh gagal" in self.page.text_content(".att-err")
+        self.server.state["fail_download"] = False
+        with self.page.expect_download() as dl:
+            self.page.click(".att-err button")
+        assert dl.value.suggested_filename == "arsip.zip"
+
+    def test_attachment_mobile_390_no_overflow(self):
+        self._reload_with_messages([
+            self._att_msg(1, "nama-file-yang-sangat-panjang-sekali-untuk-uji-mobile.png",
+                          204800, "image/png"),
+            self._att_msg(2, "dokumen-panjang-namanya-banget.pdf", 9000,
+                          "application/pdf"),
+        ])
+        self.page.wait_for_selector(".att-img")
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        self.page.set_input_files("#fileInput", {
+            "name": "lampiran-mobile.txt", "mimeType": "text/plain",
+            "buffer": b"x" * 500})
+        self.page.wait_for_selector("#fileTray:not([hidden])")
+        overflow = self.page.evaluate(
+            "() => document.documentElement.scrollWidth - innerWidth")
+        assert overflow <= 0, overflow
 
 if __name__ == "__main__":
     unittest.main()

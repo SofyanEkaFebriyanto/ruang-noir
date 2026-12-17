@@ -75,6 +75,9 @@ pub struct ChatMessage {
     pub body: String,
     pub reply_to: Option<i64>,
     pub attachment_id: Option<i64>,
+    pub attachment_filename: Option<String>,
+    pub attachment_size: Option<i64>,
+    pub attachment_mime: Option<String>,
     pub recipients: Vec<String>,
     pub created_at: i64,
 }
@@ -102,9 +105,36 @@ pub fn write_audit(
     Ok(())
 }
 
+/// Mime diturunkan dari ekstensi filename lampiran. Tabel attachments
+/// tidak menyimpan mime, jadi ini sumber tunggalnya untuk UI preview.
+pub fn mime_from_filename(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" => "text/plain",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
 pub fn row_message(row: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
     let rec_str: String = row.get(6)?;
     let recipients: Vec<String> = serde_json::from_str(&rec_str).unwrap_or_default();
+    let attachment_filename: Option<String> = row.get(8)?;
+    let attachment_mime = attachment_filename
+        .as_deref()
+        .map(|n| mime_from_filename(n).to_string());
     Ok(ChatMessage {
         id: row.get(0)?,
         room: row.get(1)?,
@@ -112,15 +142,23 @@ pub fn row_message(row: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
         body: row.get(3)?,
         reply_to: row.get(4)?,
         attachment_id: row.get(5)?,
+        attachment_filename,
+        attachment_size: row.get(9)?,
+        attachment_mime,
         recipients,
         created_at: row.get(7)?,
     })
 }
 
+/// Kolom pesan plus metadata lampiran, urutan cocok dengan row_message.
+const MESSAGE_COLS: &str = "m.id, m.room, m.author, m.body, m.reply_to, m.attachment_id,     m.recipients, m.created_at, a.filename, a.size";
+
 fn fetch_message_by_id(conn: &Connection, id: i64) -> Result<ChatMessage, CoreError> {
     conn.query_row(
-        "SELECT id, room, author, body, reply_to, attachment_id, recipients, created_at
-         FROM messages WHERE id = ?1",
+        &format!(
+            "SELECT {MESSAGE_COLS} FROM messages m
+             LEFT JOIN attachments a ON a.id = m.attachment_id WHERE m.id = ?1"
+        ),
         params![id],
         row_message,
     )
@@ -269,13 +307,16 @@ pub fn peek_new_messages_for_agent(
         None => None,
     };
     let mut stmt = conn.prepare(
-        "SELECT m.id, m.room, m.author, m.body, m.reply_to, m.attachment_id, m.recipients, m.created_at
+        &format!(
+            "SELECT {MESSAGE_COLS}
          FROM messages m
+         LEFT JOIN attachments a ON a.id = m.attachment_id
          JOIN message_recipients mr ON mr.message_id = m.id
          WHERE mr.agent_id = ?1 AND mr.status = 'baru'
            AND (?2 IS NULL OR m.room = ?2)
          ORDER BY m.id ASC
-         LIMIT 100",
+         LIMIT 100"
+        ),
     )?;
     let rows = stmt.query_map(params![agent_id, room_filter], row_message)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
@@ -370,10 +411,12 @@ pub fn list_messages_for_owner(
         None => None,
     };
     let mut stmt = conn.prepare(
-        "SELECT id, room, author, body, reply_to, attachment_id, recipients, created_at
-         FROM messages
-         WHERE id > ?1 AND (?3 IS NULL OR room = ?3)
-         ORDER BY id ASC LIMIT ?2",
+        &format!(
+            "SELECT {MESSAGE_COLS} FROM messages m
+         LEFT JOIN attachments a ON a.id = m.attachment_id
+         WHERE m.id > ?1 AND (?3 IS NULL OR m.room = ?3)
+         ORDER BY m.id ASC LIMIT ?2"
+        ),
     )?;
     let rows = stmt.query_map(params![since_id, limit, room_filter], row_message)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
