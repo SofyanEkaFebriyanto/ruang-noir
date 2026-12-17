@@ -139,6 +139,24 @@ async fn attachments_roundtrip_and_limits() {
     // tanpa auth ditolak
     let r = c.get(format!("{base}/attachments/{aid}")).send().await.unwrap();
     assert_eq!(r.status(), 401);
+    // metadata lampiran ikut di payload pesan untuk UI preview
+    let form = reqwest::multipart::Form::new()
+        .part("file", reqwest::multipart::Part::bytes(vec![137u8, 80, 78, 71]).file_name("foto.png"));
+    let up2: Value = c.post(format!("{base}/attachments")).bearer_auth(&tok)
+        .multipart(form).send().await.unwrap().json().await.unwrap();
+    let aid2 = up2["id"].as_i64().unwrap();
+    let sent: Value = c.post(format!("{base}/messages")).bearer_auth(&tok)
+        .json(&json!({"body": "(lampiran)", "attachment_id": aid2}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(sent["attachment_filename"], "foto.png");
+    assert_eq!(sent["attachment_size"], 4);
+    assert_eq!(sent["attachment_mime"], "image/png");
+    let list: Value = c.get(format!("{base}/messages?since_id=0")).bearer_auth(&tok)
+        .send().await.unwrap().json().await.unwrap();
+    let with_att = list["messages"].as_array().unwrap().iter()
+        .find(|m| m["attachment_id"] == aid2).unwrap();
+    assert_eq!(with_att["attachment_filename"], "foto.png");
+    assert_eq!(with_att["attachment_mime"], "image/png");
     // melebihi batas 1024 ditolak
     let form = reqwest::multipart::Form::new()
         .part("file", reqwest::multipart::Part::bytes(vec![7u8; 2048]).file_name("besar.bin"));
