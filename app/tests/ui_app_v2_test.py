@@ -483,10 +483,17 @@ class UiAppV2Tests(unittest.TestCase):
         return m
 
     def test_attachment_image_preview_and_file_card(self):
+        captioned = self._att_msg(3, "dengan-caption.png", 102400, "image/png")
+        captioned["body"] = "ini caption asli"
         self._reload_with_messages([
             self._att_msg(1, "foto-board.png", 204800, "image/png"),
             self._att_msg(2, "laporan-final.pdf", 1536000, "application/pdf"),
+            captioned,
         ])
+        # Placeholder "(lampiran)" tidak tampil di atas preview; caption asli tampil.
+        bodies = [b.inner_text() for b in self.page.query_selector_all(".msg .body")]
+        assert "(lampiran)" not in bodies, bodies
+        assert "ini caption asli" in bodies, bodies
         self.page.wait_for_selector(".att-img")
         cap = self.page.text_content(".att-img-cap")
         assert "foto-board.png" in cap and "200 KB" in cap, cap
@@ -499,6 +506,8 @@ class UiAppV2Tests(unittest.TestCase):
             "name": "catatan.txt", "mimeType": "text/plain",
             "buffer": b"isi catatan tim" * 100})
         self.page.wait_for_selector("#fileTray:not([hidden])")
+        # Tray aktif: Kirim composer nonaktif, Kirim lampiran aksi utama.
+        assert self.page.is_disabled("#sendBtn")
         assert "catatan.txt" in self.page.text_content("#fileTrayName")
         assert "KB" in self.page.text_content("#fileTraySize")
         self.page.click("#fileSendBtn")
@@ -510,6 +519,7 @@ class UiAppV2Tests(unittest.TestCase):
         sent = self.server.state["posted_messages"]
         assert sent and sent[-1].get("attachment_id") == 77, sent
         assert self.server.state["uploads"][0]["filename"] == "catatan.txt"
+        assert not self.page.is_disabled("#sendBtn")
 
     def test_oversize_file_inline_error_no_alert(self):
         dialogs = []

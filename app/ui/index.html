@@ -122,6 +122,10 @@
   textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
   .send{background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  /* Tray lampiran aktif: Kirim lampiran satu-satunya aksi utama, Kirim
+     composer nonaktif netral sampai tray dikirim atau dibatalkan. */
+  .send:disabled{background:var(--panel2);color:var(--muted-strong);
+    border:1px solid var(--line-strong)}
   .attach{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
     border-radius:10px;padding:0 14px;min-height:44px}
   .pairing{max-width:380px;margin:auto;padding:28px;background:var(--panel);
@@ -849,10 +853,15 @@ function addMessage(m){
   const authorStyle = AGENTS.some(a => a[0] === m.author) ? ` style="color:var(--${esc(m.author)})"` : "";
   const roomTag = el.dataset.room !== "tim"
     ? `<span class="room-tag">#${esc(el.dataset.room)}</span>` : "";
+  /* Body "(lampiran)" cuma placeholder kirim tanpa caption; preview dan
+     kartu file sudah menjelaskan dirinya, jangan tampilkan di atasnya.
+     Caption asli tetap tampil. */
+  const bodyText = (m.body || "").trim();
+  const showBody = bodyText && !(m.attachment_id && bodyText === "(lampiran)");
   el.innerHTML =
     `<div class="meta"><b${authorStyle}>${esc(m.author)}</b> · ${time}${rcptHtml}${roomTag}</div>` +
     (m.reply_to ? `<div class="quote">membalas pesan #${m.reply_to}</div>` : "") +
-    `<div class="body">${esc(m.body)}</div>` +
+    (showBody ? `<div class="body">${esc(m.body)}</div>` : "") +
     attachmentHtml(m) +
     `<br><button class="reply-btn" type="button">Balas</button>`;
   el.querySelector(".reply-btn").onclick = () => {
@@ -1149,6 +1158,7 @@ $("attErrorClose").onclick = hideAttError;
 $("attRetryBtn").onclick = () => { const fn = attRetryFn; hideAttError(); if (fn) fn(); };
 function clearPendingFile(){
   pendingFile = null;
+  $("sendBtn").disabled = false;
   if (pendingThumbUrl) URL.revokeObjectURL(pendingThumbUrl);
   pendingThumbUrl = null;
   $("fileTray").hidden = true;
@@ -1177,6 +1187,7 @@ function stageFile(file){
      <button id="fileSendBtn" type="button">Kirim lampiran</button>
      <button id="fileCancelBtn" type="button">Batal</button>`;
   $("fileTray").hidden = false;
+  $("sendBtn").disabled = true;
   $("fileSendBtn").onclick = uploadPendingFile;
   $("fileCancelBtn").onclick = clearPendingFile;
   $("fileSendBtn").focus();
