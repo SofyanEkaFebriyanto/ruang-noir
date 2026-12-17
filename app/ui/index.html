@@ -384,6 +384,7 @@
   <button class="act" id="panelWake" type="button" title="Bangunkan agent sekarang" aria-label="Bangunkan agent">⚡</button>
   <button class="act" id="panelQuota" type="button" title="Cek kuota Muse" aria-label="Cek kuota">%</button>
   <button class="act" id="panelTasks" type="button" title="Cek jadwal cron Muse" aria-label="Cek cron">⏱</button>
+  <button class="act" id="panelHandover" type="button" title="Oper konteks ke agent lain" aria-label="Oper konteks">⇄</button>
   <button class="act" id="panelReload" type="button" title="Muat ulang panel Muse" aria-label="Muat ulang panel Muse">↻</button>
   <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim" aria-label="Tutup panel">✕</button>
 </div>
@@ -497,6 +498,20 @@ $("panelReload").onclick = async () => {
         return;
       }
       if (data.ok && data.loggedIn) {
+        const invoke = tauriInvoke();
+        if (invoke) {
+          invoke("record_quota", {
+            agent,
+            loggedIn: true,
+            fresh: {
+              plan_label: data.planLabel ?? null,
+              plan_used_percent: data.planUsedPercent ?? null,
+              extra_used_percent: data.extraUsedPercent ?? null,
+              reset_text: data.resetText ?? null,
+              updated_at_ms: Date.now(),
+            },
+          }).catch(() => {});
+        }
         const pct = data.planUsedPercent;
         const msg = pct == null ? (data.planValue || "kuota ok") : `kuota ${pct}% terpakai`;
         if (statusEl) statusEl.textContent = msg + (data.resetText ? ` · ${data.resetText}` : "");
@@ -516,6 +531,44 @@ $("panelReload").onclick = async () => {
           const invoke = tauriInvoke();
           if (invoke && activePanel === agent) invoke("check_tasks", { agent }).catch(() => {});
         }, 1000);
+      }
+    } else if (kind === "chat") {
+      if (data.ok && Array.isArray(data.lines)) {
+        const invoke = tauriInvoke();
+        if (invoke) {
+          invoke("process_alert_step", {
+            agent,
+            working: Boolean(data.working),
+            approval: Boolean(data.pendingApproval),
+            lines: data.lines,
+          }).then((alertEv) => {
+            if (!alertEv) return;
+            if (alertEv === "NeedsApproval") {
+              if (badgeEl) badgeEl.classList.add("on");
+              if (statusEl) statusEl.textContent = "waiting_approve";
+              if (window.Notification && Notification.permission === "granted") {
+                new Notification(agent + " menunggu approve", {});
+              }
+            } else if (alertEv.Replied && statusEl) {
+              statusEl.textContent = "idle · balasan baru";
+            }
+          }).catch(() => {});
+        }
+        if (window._pendingHandoverTarget) {
+          const target = window._pendingHandoverTarget;
+          window._pendingHandoverTarget = null;
+          const summary = data.lines.slice(-6).map(l => `${l.mine ? "Sofyan" : agent}: ${l.text}`).join("
+");
+          if (invoke && summary) {
+            invoke("wake_agent", {
+              agent: target,
+              text: `Lanjutkan konteks dari @${agent}:
+${summary}`,
+              autoOpen: true,
+              append: false,
+            }).catch((e) => alert("Gagal oper konteks: " + e));
+          }
+        }
       }
     }
   }).catch(() => {});
@@ -559,6 +612,17 @@ $("panelTasks").onclick = async () => {
   if (!invoke || !activePanel) return;
   try { await invoke("check_tasks", { agent: activePanel }); }
   catch (e) { alert("Gagal cek jadwal cron: " + e); }
+};
+$("panelHandover").onclick = async () => {
+  const invoke = tauriInvoke();
+  if (!invoke || !activePanel) return;
+  const best = await invoke("best_agent", { exclude: activePanel }).catch(() => null);
+  const suggestion = best?.agent || "";
+  const target = prompt("Oper konteks ke agent mana?" + (suggestion ? ` (kuota paling longgar: ${suggestion})` : ""), suggestion);
+  if (!target) return;
+  window._pendingHandoverTarget = target.trim().toLowerCase();
+  try { await invoke("read_chat", { agent: activePanel, limit: 8 }); }
+  catch (e) { window._pendingHandoverTarget = null; alert("Gagal baca obrolan: " + e); }
 };
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && activePanel) $("panelClose").click();
