@@ -380,6 +380,10 @@
 
 <div id="panelBar" hidden role="toolbar" aria-label="Panel Muse">
   <div class="switch" id="panelSwitch"></div>
+  <button class="act" id="panelAutoWake" type="button" title="Auto-wake saat ada mention/tugas baru" aria-label="Toggle auto-wake" aria-pressed="false">Auto</button>
+  <button class="act" id="panelWake" type="button" title="Bangunkan agent sekarang" aria-label="Bangunkan agent">⚡</button>
+  <button class="act" id="panelQuota" type="button" title="Cek kuota Muse" aria-label="Cek kuota">%</button>
+  <button class="act" id="panelTasks" type="button" title="Cek jadwal cron Muse" aria-label="Cek cron">⏱</button>
   <button class="act" id="panelReload" type="button" title="Muat ulang panel Muse" aria-label="Muat ulang panel Muse">↻</button>
   <button class="act" id="panelClose" type="button" title="Tutup panel, balik ke ruang tim" aria-label="Tutup panel">✕</button>
 </div>
@@ -463,6 +467,45 @@ $("panelReload").onclick = async () => {
   if (!invoke || !activePanel) return;
   try { await invoke("reload_panel", { agent: activePanel }); }
   catch (e) { alert("Panel gagal dimuat ulang: " + e); }
+};
+function syncAutoWakeBtn(){
+  const btn = $("panelAutoWake");
+  if (!btn) return;
+  const on = Boolean(store.autoWake);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.classList.toggle("active", on);
+}
+$("panelAutoWake").onclick = () => {
+  store.autoWake = !store.autoWake;
+  try { localStorage.setItem("rn_auto_wake", store.autoWake ? "1" : "0"); } catch (_) {}
+  syncAutoWakeBtn();
+};
+try { store.autoWake = localStorage.getItem("rn_auto_wake") === "1"; } catch (_) {}
+syncAutoWakeBtn();
+$("panelWake").onclick = async () => {
+  const invoke = tauriInvoke();
+  if (!invoke || !activePanel) return;
+  try {
+    const res = await invoke("wake_agent", {
+      agent: activePanel,
+      text: "Cek pesan/tugas baru di hub lewat hub_watcher atau MCP sekarang.",
+      autoOpen: false,
+      append: false,
+    });
+    if (String(res).startsWith("cooldown:")) alert("Tunggu sebentar (" + res + ")");
+  } catch (e) { alert("Gagal membangunkan agent: " + e); }
+};
+$("panelQuota").onclick = async () => {
+  const invoke = tauriInvoke();
+  if (!invoke || !activePanel) return;
+  try { await invoke("check_quota", { agent: activePanel }); }
+  catch (e) { alert("Gagal cek kuota: " + e); }
+};
+$("panelTasks").onclick = async () => {
+  const invoke = tauriInvoke();
+  if (!invoke || !activePanel) return;
+  try { await invoke("check_tasks", { agent: activePanel }); }
+  catch (e) { alert("Gagal cek jadwal cron: " + e); }
 };
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && activePanel) $("panelClose").click();
@@ -1011,13 +1054,43 @@ $("newRoomInput").addEventListener("keydown", e => {
 });
 renderRoomChips();
 
+
+async function maybeWakeFromEvent(ev){
+  const invoke = tauriInvoke();
+  if (!invoke || !store.autoWake) return;
+  let targets = [];
+  let text = "";
+  if (ev.type === "message.created" && ev.message && Array.isArray(ev.message.recipients)) {
+    if (ev.message.author === "sofyan") {
+      targets = ev.message.recipients.filter(r => r && r !== "owner" && r !== "sofyan");
+      text = `Ada pesan baru di hub (#${ev.message.room || "umum"}): cek dan proses lewat hub_watcher / MCP.`;
+    }
+  } else if (ev.type === "task.created" && ev.task && ev.task.assignee) {
+    targets = [ev.task.assignee];
+    text = `Ada tugas baru ${ev.task.code || ""} (${ev.task.title || ""}): cek dan klaim di hub.`;
+  }
+  for (const agent of targets) {
+    try {
+      await invoke("wake_agent", {
+        agent,
+        text,
+        autoOpen: Boolean(store.autoOpenWake),
+        append: false,
+      });
+    } catch (_) {
+      // Panel belum dibuka atau cooldown: biarkan watcher cron fallback.
+    }
+  }
+}
+
 function handleEvent(ev){
   if (ev.type === "task.created" || ev.type === "task.updated" ||
       ev.type === "decision.created" || ev.type === "decision.resolved") {
     updateBoardBadge();
     if (currentView === "board") loadTasks(false);
+    if (ev.type === "task.created") maybeWakeFromEvent(ev);
   }
-  if (ev.type === "message.created") addMessage(ev.message);
+  if (ev.type === "message.created") { addMessage(ev.message); maybeWakeFromEvent(ev); }
   else if (ev.type === "decision.created") addDecision(ev);
   else if (ev.type === "decision.resolved") resolveDecision(ev.id, ev.chosen);
   else if (ev.type === "agent_status.changed") {
