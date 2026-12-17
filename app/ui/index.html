@@ -594,6 +594,59 @@ $("panelReload").onclick = async () => {
   try { await invoke("reload_panel", { agent: activePanel }); }
   catch (e) { alert("Panel gagal dimuat ulang: " + e); }
 };
+
+(function initBridgeListener(){
+  const listen = window.__TAURI__?.event?.listen;
+  if (!listen) return;
+  listen("rn-bridge", (ev) => {
+    const p = ev.payload || {};
+    const agent = p.agent, kind = p.kind, data = p.data || {};
+    if (!agent) return;
+    const statusEl = $("status-" + agent);
+    const badgeEl = $("badge-" + agent);
+    if (kind === "probe") {
+      if (badgeEl && typeof data.needsApproval === "boolean") {
+        badgeEl.classList.toggle("on", data.needsApproval);
+      }
+      if (statusEl) {
+        if (!data.loggedIn) statusEl.textContent = "perlu login";
+        else if (data.needsApproval) statusEl.textContent = "waiting_approve";
+        else if (data.working) statusEl.textContent = "working";
+        else statusEl.textContent = "idle";
+      }
+    } else if (kind === "quota") {
+      if (data.pending) {
+        setTimeout(() => {
+          const invoke = tauriInvoke();
+          if (invoke && activePanel === agent) invoke("check_quota", { agent }).catch(() => {});
+        }, 900);
+        return;
+      }
+      if (data.ok && data.loggedIn) {
+        const pct = data.planUsedPercent;
+        const msg = pct == null ? (data.planValue || "kuota ok") : `kuota ${pct}% terpakai`;
+        if (statusEl) statusEl.textContent = msg + (data.resetText ? ` · ${data.resetText}` : "");
+        const btn = $("panelQuota");
+        if (btn && activePanel === agent && pct != null) btn.textContent = `${pct}%`;
+      } else if (data.loggedIn === false) {
+        if (statusEl) statusEl.textContent = "perlu login";
+      }
+    } else if (kind === "tasks") {
+      if (data.ok && Array.isArray(data.tasks)) {
+        const active = data.tasks.filter(t => !t.paused).length;
+        if (statusEl) statusEl.textContent = `cron: ${active} aktif / ${data.tasks.length} total`;
+        const btn = $("panelTasks");
+        if (btn && activePanel === agent) btn.textContent = `⏱${active}`;
+      } else if (!data.ok && activePanel === agent && data.error && /belum|dimuat/i.test(data.error)) {
+        setTimeout(() => {
+          const invoke = tauriInvoke();
+          if (invoke && activePanel === agent) invoke("check_tasks", { agent }).catch(() => {});
+        }, 1000);
+      }
+    }
+  }).catch(() => {});
+})();
+
 function syncAutoWakeBtn(){
   const btn = $("panelAutoWake");
   if (!btn) return;

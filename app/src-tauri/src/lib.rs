@@ -3,7 +3,7 @@ mod backup;
 mod bridge;
 mod quota;
 
-use tauri::{LogicalPosition, LogicalSize, Manager};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager};
 
 pub(crate) const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
@@ -73,8 +73,16 @@ pub(crate) async fn open_panel_inner(app: tauri::AppHandle, agent: String) -> Re
     let url: tauri::Url = "https://muse.ai".parse().unwrap();
     window
         .add_child(
-            tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url))
-                .data_directory(data_dir),
+            {
+                let agent_for_cb = agent.clone();
+                tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url))
+                    .data_directory(data_dir)
+                    .on_document_title_changed(move |wv, title| {
+                        if let Some(payload) = bridge::parse_bridge_title(&agent_for_cb, &title) {
+                            let _ = wv.app_handle().emit("rn-bridge", payload);
+                        }
+                    })
+            },
             pos,
             size,
         )
