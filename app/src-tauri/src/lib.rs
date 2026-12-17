@@ -3,9 +3,8 @@ mod backup;
 mod bridge;
 mod quota;
 
-use tauri::{Emitter, LogicalPosition, LogicalSize, Manager};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State};
 
-pub(crate) const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
 /// supaya tombol Tutup / ganti agent / Reload tidak pernah tertutup panel.
 const TOOLBAR_H: f64 = 52.0;
@@ -15,10 +14,6 @@ fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, Logic
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let width = size.width as f64 / scale;
     let height = size.height as f64 / scale;
-    // Sama seperti --panel-w di CSS, tiga rezim:
-    // di bawah 700 full width, 700 sampai 1279 drawer maks 540px / 85vw
-    // menimpa ruang tim, 1280 ke atas panel kanan maks 540px / 45vw.
-    // 480px lama terlalu sempit, isi panel Muse kepotong (audit Rancang).
     let panel_w = if width < 700.0 {
         width
     } else if width < 1280.0 {
@@ -33,22 +28,26 @@ fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, Logic
 }
 
 #[tauri::command]
-async fn open_panel(app: tauri::AppHandle, agent: String) -> Result<(), String> {
-    open_panel_inner(app, agent).await
+async fn open_panel(
+    app: tauri::AppHandle,
+    registry: State<'_, bridge::AgentRegistry>,
+    agent: String,
+) -> Result<(), String> {
+    open_panel_inner(app, &registry, agent).await
 }
 
-pub(crate) async fn open_panel_inner(app: tauri::AppHandle, agent: String) -> Result<(), String> {
-    if !AGENTS.contains(&agent.as_str()) {
+pub(crate) async fn open_panel_inner(
+    app: tauri::AppHandle,
+    registry: &bridge::AgentRegistry,
+    agent: String,
+) -> Result<(), String> {
+    if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
     let window = app
         .get_window("main")
         .ok_or("jendela utama tidak ada")?;
-    // Hancurkan panel agent lain, bukan sekadar disembunyikan: webview yang
-    // di-hide proses webnya tetap hidup dan makan RAM/CPU. Login tiap agent
-    // tetap tersimpan di folder profile masing-masing, jadi aman dihancurkan.
-    // Hasilnya cuma satu panel Muse yang hidup dalam satu waktu.
-    for other in AGENTS {
+    for other in registry.list() {
         if other != agent {
             if let Some(wv) = app.get_webview(&format!("panel-{other}")) {
                 let _ = wv.close();
@@ -71,18 +70,16 @@ pub(crate) async fn open_panel_inner(app: tauri::AppHandle, agent: String) -> Re
         .join(&agent);
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let url: tauri::Url = "https://muse.ai".parse().unwrap();
+    let agent_for_cb = agent.clone();
     window
         .add_child(
-            {
-                let agent_for_cb = agent.clone();
-                tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url))
-                    .data_directory(data_dir)
-                    .on_document_title_changed(move |wv, title| {
-                        if let Some(payload) = bridge::parse_bridge_title(&agent_for_cb, &title) {
-                            let _ = wv.app_handle().emit("rn-bridge", payload);
-                        }
-                    })
-            },
+            tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url))
+                .data_directory(data_dir)
+                .on_document_title_changed(move |wv, title| {
+                    if let Some(payload) = bridge::parse_bridge_title(&agent_for_cb, &title) {
+                        let _ = wv.app_handle().emit("rn-bridge", payload);
+                    }
+                }),
             pos,
             size,
         )
@@ -91,10 +88,11 @@ pub(crate) async fn open_panel_inner(app: tauri::AppHandle, agent: String) -> Re
 }
 
 #[tauri::command]
-async fn close_panels(app: tauri::AppHandle) -> Result<(), String> {
-    // Tutup = hancurkan webview-nya sekalian, biar beban WebKitGTK lepas.
-    // Buka lagi nanti login tetap ada dari folder profile agent itu.
-    for agent in AGENTS {
+async fn close_panels(
+    app: tauri::AppHandle,
+    registry: State<'_, bridge::AgentRegistry>,
+) -> Result<(), String> {
+    for agent in registry.list() {
         if let Some(wv) = app.get_webview(&format!("panel-{agent}")) {
             let _ = wv.close();
         }
@@ -103,8 +101,12 @@ async fn close_panels(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn reload_panel(app: tauri::AppHandle, agent: String) -> Result<(), String> {
-    if !AGENTS.contains(&agent.as_str()) {
+async fn reload_panel(
+    app: tauri::AppHandle,
+    registry: State<'_, bridge::AgentRegistry>,
+    agent: String,
+) -> Result<(), String> {
+    if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
     match app.get_webview(&format!("panel-{agent}")) {
@@ -116,18 +118,19 @@ async fn reload_panel(app: tauri::AppHandle, agent: String) -> Result<(), String
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(bridge::AgentRegistry::default())
         .manage(bridge::WakeCooldown::default())
+        .manage(bridge::AlertRegistry::default())
+        .manage(bridge::QuotaRegistry::default())
         .setup(|app| {
-            // Panel mengikuti ukuran jendela: tiap resize, panel yang hidup
-            // dipasang ulang ke geometri yang benar di bawah toolbar.
-            // (auto_resize bawaan menggeser panel menutupi toolbar.)
             let handle = app.handle().clone();
             if let Some(window) = app.get_window("main") {
                 let win = window.clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::Resized(_) = event {
                         if let Ok((pos, size)) = panel_geometry(&win) {
-                            for agent in AGENTS {
+                            let reg = handle.state::<bridge::AgentRegistry>();
+                            for agent in reg.list() {
                                 if let Some(wv) = handle.get_webview(&format!("panel-{agent}")) {
                                     let _ = wv.set_position(pos);
                                     let _ = wv.set_size(size);
@@ -139,7 +142,23 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_panel, close_panels, reload_panel, bridge::wake_agent, bridge::probe_panel, bridge::check_quota, bridge::check_tasks])
+        .invoke_handler(tauri::generate_handler![
+            open_panel,
+            close_panels,
+            reload_panel,
+            bridge::set_agents,
+            bridge::get_agents,
+            bridge::wake_agent,
+            bridge::probe_panel,
+            bridge::check_quota,
+            bridge::check_tasks,
+            bridge::read_chat,
+            bridge::process_alert_step,
+            bridge::record_quota,
+            bridge::best_agent,
+            bridge::seal_backup_file,
+            bridge::open_backup_file
+        ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Ruang Noir");
 }
