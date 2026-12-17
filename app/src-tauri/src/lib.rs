@@ -1,6 +1,11 @@
+mod alert;
+mod backup;
+mod bridge;
+mod quota;
+
 use tauri::{LogicalPosition, LogicalSize, Manager};
 
-const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
+pub(crate) const AGENTS: [&str; 6] = ["rakit", "gaet", "kulik", "sebar", "noir", "rancang"];
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
 /// supaya tombol Tutup / ganti agent / Reload tidak pernah tertutup panel.
 const TOOLBAR_H: f64 = 52.0;
@@ -29,6 +34,10 @@ fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, Logic
 
 #[tauri::command]
 async fn open_panel(app: tauri::AppHandle, agent: String) -> Result<(), String> {
+    open_panel_inner(app, agent).await
+}
+
+pub(crate) async fn open_panel_inner(app: tauri::AppHandle, agent: String) -> Result<(), String> {
     if !AGENTS.contains(&agent.as_str()) {
         return Err("agent tidak dikenal".into());
     }
@@ -99,6 +108,7 @@ async fn reload_panel(app: tauri::AppHandle, agent: String) -> Result<(), String
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(bridge::WakeCooldown::default())
         .setup(|app| {
             // Panel mengikuti ukuran jendela: tiap resize, panel yang hidup
             // dipasang ulang ke geometri yang benar di bawah toolbar.
@@ -121,7 +131,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_panel, close_panels, reload_panel])
+        .invoke_handler(tauri::generate_handler![open_panel, close_panels, reload_panel, bridge::wake_agent, bridge::probe_panel, bridge::check_quota, bridge::check_tasks])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Ruang Noir");
 }
