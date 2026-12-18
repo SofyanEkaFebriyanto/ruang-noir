@@ -626,5 +626,40 @@ class UiAppV2Tests(unittest.TestCase):
             "() => document.documentElement.scrollWidth - innerWidth")
         assert overflow <= 0, overflow
 
+
+    def test_v5_icon_rail_and_agents_drawer_toggle(self):
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.page.wait_for_selector("aside.left.rail")
+        rail_w = self.page.evaluate("() => document.querySelector('aside.left.rail').getBoundingClientRect().width")
+        assert 56 <= rail_w <= 68, f"expected ~60px icon rail, got {rail_w}"
+        assert not self.page.evaluate("() => document.body.classList.contains('agents-open')")
+        self.page.click("#toggleAgentsBtn")
+        assert self.page.evaluate("() => document.body.classList.contains('agents-open')")
+        self.page.click("#railAgentsBtn")
+        assert not self.page.evaluate("() => document.body.classList.contains('agents-open')")
+
+    def test_v5_workspace_view_tabs(self):
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.page.click("#navWorkspaceBtn")
+        self.page.wait_for_selector("#workspaceView:not([hidden])")
+        for tab in ("prompts", "crons", "accounts", "skills"):
+            self.page.click(f"[data-ws-tab='{tab}']")
+            assert self.page.is_visible(f"[data-ws-pane='{tab}']")
+
+    def test_v5_admin_modal_open_close(self):
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.page.click("#navAdminBtn")
+        self.page.wait_for_selector("#adminModal:not([hidden])")
+        self.page.keyboard.press("Escape")
+        assert self.page.get_attribute("#adminModal", "hidden") is not None
+
+    def test_v5_quick_palette_ctrl_k_and_lightbox_dom(self):
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.page.keyboard.press("Control+k")
+        self.page.wait_for_selector("#quickPalette:not([hidden])")
+        self.page.keyboard.press("Escape")
+        assert self.page.get_attribute("#quickPalette", "hidden") is not None
+        assert self.page.query_selector("#imgLightbox") is not None
+
 if __name__ == "__main__":
     unittest.main()
