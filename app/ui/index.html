@@ -6,17 +6,32 @@
 <title>Ruang Noir</title>
 <style>
   :root{
-    --bg:#faf9f7; --panel:#ffffff; --panel2:#f3f1ec; --hover:#eae7df;
-    --line:#ddd8cf; --line-strong:#6f6a60;
-    --text:#171512; --muted:#5d5952; --muted-strong:#45413b;
-    --accent:#2563eb; --accent-fill:#2563eb; --danger:#b91c1c;
-    /* Nilai token agent digelapkan khusus untuk teks di latar terang.
-       Angka di atas sudah diukur lolos AA; gate kontras mengunci ulang. */
-    --rakit:#1d4ed8; --gaet:#b91c1c; --kulik:#7e22ce; --sebar:#15803d; --noir:#171512;
-    --rancang:#c2410c;
+    --bg:#f4f1ea; --panel:#ffffff; --panel2:#ece8df; --hover:#e1dbd0;
+    --line:#d6cfc2; --line-strong:#6b645a;
+    --text:#161513; --muted:#58524a; --muted-strong:#3c3731;
+    --accent:#8c5611; --accent-fill:#7a480c; --accent-ink:#ffffff;
+    --accent-soft:rgba(140,86,17,.09); --drop-bg:rgba(244,241,234,.96);
+    --danger:#a32424;
+    /* Nilai token agent digelapkan khusus untuk teks di latar terang AA >= 4.5. */
+    --rakit:#1d4ed8; --gaet:#a32424; --kulik:#7e22ce; --sebar:#166534; --noir:#161513;
+    --rancang:#9a3412;
     --serif:Georgia,"Times New Roman",Times,serif;
+    --ease-out:cubic-bezier(0.23,1,0.32,1);
+    --shadow-float:0 10px 28px rgba(22,21,19,.12);
     /* Lebar panel Muse, harus sama dengan panel_geometry di Rust. */
     --panel-w:min(540px,45vw);
+  }
+  [data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#0e0f12; --panel:#15171c; --panel2:#1d2027; --hover:#262a34;
+    --line:#2f3441; --line-strong:#71798b;
+    --text:#f2f0ea; --muted:#a5abb8; --muted-strong:#ced2dd;
+    --accent:#e2b262; --accent-fill:#d4a048; --accent-ink:#14110c;
+    --accent-soft:rgba(226,178,98,.12); --drop-bg:rgba(14,15,18,.94);
+    --danger:#f87171;
+    --rakit:#93c5fd; --gaet:#fca5a5; --kulik:#d8b4fe; --sebar:#86efac; --noir:#f2f0ea;
+    --rancang:#fdba74;
+    --shadow-float:0 14px 36px rgba(0,0,0,.45);
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
@@ -60,7 +75,7 @@
   .agent b{display:block;font-size:14px}
   .agent b{color:var(--text)}
   .agent span span{color:var(--muted);font-size:12px}
-  .badge{margin-left:auto;background:var(--accent-fill);color:#fff;font-size:11px;
+  .badge{margin-left:auto;background:var(--accent-fill);color:var(--accent-ink);font-size:11px;
     padding:2px 8px;border-radius:999px;display:none}
   .badge.on{display:block}
   main{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -102,7 +117,7 @@
      terakhir kelihatan tidak ada di 390 (temuan review Rancang/Noir). */
   .chips{display:flex;flex-wrap:wrap;gap:6px;overflow:visible;padding:2px 2px 10px}
   .chips button{flex:none;background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:44px;font-size:13px}
-  .chips button[aria-pressed="true"]{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff}
+  .chips button[aria-pressed="true"]{background:var(--accent-fill);border-color:var(--accent-fill);color:var(--accent-ink)}
   .board-state{color:var(--muted-strong);text-align:center;margin:auto;max-width:380px;line-height:1.6;padding:24px 8px}
   .board-stale{color:var(--gaet);font-size:13px;margin:10px 0 0}
   .board-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start}
@@ -121,7 +136,7 @@
   textarea::placeholder{color:var(--muted);opacity:1}
   textarea{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:11px 12px;resize:none;max-height:140px;font:inherit}
-  .send{transition:none;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
+  .send{transition:none;background:var(--accent-fill);color:var(--accent-ink);border:0;border-radius:10px;padding:0 20px;min-height:44px;font-weight:600}
   /* Tray lampiran aktif: Kirim lampiran satu-satunya aksi utama, Kirim
      composer nonaktif netral sampai tray dikirim atau dibatalkan. */
   .send:disabled{background:var(--hover);color:var(--muted);
@@ -132,14 +147,14 @@
     border:1px solid var(--line);border-radius:16px}
   .pairing input{width:100%;background:var(--panel2);border:1px solid var(--line-strong);color:var(--text);
     border-radius:10px;padding:12px;margin:8px 0;font:inherit}
-  .pairing button{width:100%;background:var(--accent-fill);color:#fff;border:0;border-radius:10px;
+  .pairing button{width:100%;background:var(--accent-fill);color:var(--accent-ink);border:0;border-radius:10px;
     padding:13px;font-weight:600;min-height:48px}
   .err{color:var(--danger);font-size:13px;min-height:18px}
   .tabs{display:none}
   .task-card{display:block;width:100%;text-align:left;background:var(--panel);color:var(--text);
     border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:44px}
   .task-card:hover{border-color:var(--line-strong)}
-  .task-card.waiting{border-color:var(--accent);background:#eef3fe}
+  .task-card.waiting{border-color:var(--accent);background:var(--accent-soft)}
   .task-card .code{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
   .task-card .title{display:block;margin:4px 0 8px;overflow-wrap:anywhere}
   .task-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -159,7 +174,7 @@
   .task-detail-wrap a{color:var(--accent)}
   .mono{font-variant-numeric:tabular-nums}
   .task-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
-  .approve-btn{background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
+  .approve-btn{background:var(--accent-fill);color:var(--accent-ink);border:1px solid var(--accent-fill);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
   .reject-btn{background:var(--panel);color:var(--danger);border:1px solid var(--danger);border-radius:8px;padding:0 18px;min-height:44px;font-weight:600}
   .reject-form{margin-top:12px}
   .reject-form label{display:block;font-size:13px;color:var(--muted-strong);margin-bottom:6px}
@@ -180,7 +195,7 @@
   .msg .recipients .rcpt{font-weight:600}
   .composer{position:relative}
   .mention-menu{position:absolute;left:16px;right:16px;bottom:100%;margin:0 0 6px;padding:6px;
-    list-style:none;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;z-index:30}
+    list-style:none;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;z-index:30;box-shadow:var(--shadow-float)}
   .mention-menu li{padding:0 12px;min-height:44px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}
   .mention-menu li[aria-selected="true"]{background:var(--panel2)}
   .mention-menu .mt-id{color:var(--text);font-weight:600}
@@ -189,7 +204,7 @@
      lebar sama dengan panel (--panel-w), full width di layar sempit. */
   #panelBar{position:fixed;top:0;right:0;width:var(--panel-w);height:52px;z-index:50;
     display:flex;align-items:center;gap:6px;padding:0 10px;
-    background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+    background:var(--panel);border-left:1px solid var(--line);border-bottom:1px solid var(--line);box-shadow:var(--shadow-float)}
   #panelBar[hidden]{display:none}
   #panelBar .switch{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
   #panelBar button{background:var(--panel2);color:var(--muted);border:1px solid var(--line-strong);
@@ -199,7 +214,7 @@
   #panelBar .act{color:var(--text)}
   /* Di bawah 1280 panel jadi drawer menimpa ruang tim, bukan menyusutkannya.
      Lebar sama dengan panel_geometry di Rust. */
-  button,.agent,.nav-item{transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out}
+  button,.agent,.nav-item{transition:background-color 160ms var(--ease-out),border-color 160ms var(--ease-out),transform 160ms var(--ease-out)}
   button:active{transform:scale(.97)}
 
   /* Lampiran: kartu file dan preview gambar. Radius kecil mengikuti
@@ -230,9 +245,9 @@
     border:1px solid var(--line)}
   .file-tray .att-meta{flex:1;min-width:0}
   .file-tray button{flex:none;border-radius:8px;padding:0 16px;min-height:44px;font-weight:600}
-  #fileSendBtn{transition:none;background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #fileSendBtn{transition:none;background:var(--accent-fill);color:var(--accent-ink);border:1px solid var(--accent-fill)}
   #fileSendBtn:disabled,#fileCancelBtn:disabled{background:var(--hover);color:var(--muted);border:1px solid var(--line);transition:none}
-  #fileCancelBtn{transition:none;background:#fff;color:var(--text);border:1px solid var(--line-strong)}
+  #fileCancelBtn{transition:none;background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
   .upload-progress{margin-bottom:10px}
   .upload-progress .up-label{font-size:13px;color:var(--muted-strong);margin:0 0 6px}
   .upload-track{height:8px;border-radius:4px;background:var(--hover);overflow:hidden}
@@ -241,12 +256,12 @@
     border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--panel)}
   .att-error p{margin:0;color:var(--danger);font-size:13px;flex:1;min-width:180px;line-height:1.45}
   .att-error button{border-radius:8px;padding:0 14px;min-height:44px;font-weight:600}
-  #attRetryBtn{transition:none;background:var(--accent-fill);color:#fff;border:1px solid var(--accent-fill)}
+  #attRetryBtn{transition:none;background:var(--accent-fill);color:var(--accent-ink);border:1px solid var(--accent-fill)}
   #attErrorClose{background:var(--panel);border:1px solid var(--line-strong);color:var(--text);min-width:44px}
   #roomView{position:relative}
   #dropOverlay{position:absolute;inset:10px;z-index:40;display:none;align-items:center;
     justify-content:center;border:2px dashed var(--accent);border-radius:14px;
-    background:rgba(250,249,247,.985);color:var(--text);font-weight:600;font-size:16px;
+    background:var(--drop-bg);color:var(--text);font-weight:600;font-size:16px;
     pointer-events:none;text-align:center;padding:20px}
   body.dragging #dropOverlay{display:flex}
   @media (prefers-reduced-motion: reduce){#uploadBar{transition:none}}
@@ -289,6 +304,33 @@
     .tabs button.active{color:var(--text);font-weight:600}
     main{padding-bottom:52px}
   }
+
+  /* v5: theme switcher, hover gating, and mobile safe-area polish */
+  .theme-switch{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);
+    display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+  aside.left{display:flex;flex-direction:column}
+  .theme-switch button{background:none;border:1px solid transparent;border-radius:8px;
+    color:var(--muted);font-size:12px;padding:6px 4px;min-height:36px}
+  .theme-switch button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);
+    border-color:var(--line);font-weight:600}
+  .head-theme-btn{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);
+    border-radius:8px;padding:0 12px;min-height:44px;font-size:13px;font-weight:600;display:none}
+  @media (hover: hover) and (pointer: fine){
+    .theme-switch button:hover{background:var(--hover);color:var(--text)}
+    .head-theme-btn:hover{background:var(--hover)}
+  }
+  @media (hover: none){
+    .agent:hover,.task-card:hover,.att-card:hover,.decision button:hover{background:inherit}
+  }
+  @media (max-width:860px){
+    .head-theme-btn{display:inline-flex;align-items:center}
+    .tabs{padding-bottom:env(safe-area-inset-bottom,0px)}
+    .composer{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+    main{padding-bottom:calc(52px + env(safe-area-inset-bottom,0px))}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .theme-switch button,.head-theme-btn{transition:none}
+  }
 </style>
 </head>
 <body data-tab="ruang">
@@ -298,10 +340,15 @@
     <p class="sub">Meja komando tim Muse</p>
     <button class="nav-item active" id="navRoomBtn" type="button">Ruang tim</button>
     <button class="nav-item" id="navBoardBtn" type="button">Papan tugas <span class="badge" id="boardBadge">0</span></button>
+    <div class="theme-switch" role="group" aria-label="Pilih tema tampilan">
+      <button type="button" data-theme-opt="light" aria-pressed="false">Terang</button>
+      <button type="button" data-theme-opt="dark" aria-pressed="false">Gelap</button>
+      <button type="button" data-theme-opt="system" aria-pressed="true">Sistem</button>
+    </div>
   </aside>
   <main>
     <div id="roomView">
-    <div class="room-head"><h2 class="room-title" id="roomTitle">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span></div>
+    <div class="room-head"><h2 class="room-title" id="roomTitle">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span><button type="button" class="head-theme-btn" id="mobileThemeBtn" aria-label="Ganti tema">Tema</button></div>
     <div class="room-bar">
       <div class="chips" id="roomChips" role="group" aria-label="Pilih topik"></div>
       <div class="room-new">
@@ -1332,6 +1379,43 @@ setInterval(()=>{ if(currentView!=="board" || document.hidden) return; loadTasks
 
 if (store.hub && store.token) start();
 else $("pairing").hidden = false;
+
+/* v5: Tema Terang / Gelap / Sistem tersimpan di localStorage */
+(() => {
+  const KEY = "rn_theme";
+  const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme(mode) {
+    const m = (mode === "light" || mode === "dark" || mode === "system") ? mode : "system";
+    const resolved = m === "system" ? (mq && mq.matches ? "dark" : "light") : m;
+    document.documentElement.setAttribute("data-theme", resolved);
+    try { localStorage.setItem(KEY, m); } catch (_) {}
+    document.querySelectorAll("[data-theme-opt]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-theme-opt") === m));
+    });
+    const mBtn = document.getElementById("mobileThemeBtn");
+    if (mBtn) mBtn.textContent = resolved === "dark" ? "Terang" : "Gelap";
+  }
+  let saved = "system";
+  try { saved = localStorage.getItem(KEY) || "system"; } catch (_) {}
+  applyTheme(saved);
+  document.querySelectorAll("[data-theme-opt]").forEach(btn => {
+    btn.addEventListener("click", () => applyTheme(btn.getAttribute("data-theme-opt")));
+  });
+  const mBtn = document.getElementById("mobileThemeBtn");
+  if (mBtn) {
+    mBtn.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    });
+  }
+  if (mq && mq.addEventListener) {
+    mq.addEventListener("change", () => {
+      let cur = "system";
+      try { cur = localStorage.getItem(KEY) || "system"; } catch (_) {}
+      if (cur === "system") applyTheme("system");
+    });
+  }
+})();
 </script>
 </body>
 </html>
