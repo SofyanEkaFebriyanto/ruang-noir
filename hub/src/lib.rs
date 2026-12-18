@@ -6,9 +6,10 @@ pub mod mcp;
 pub mod routing;
 pub mod supabase;
 pub mod tasks;
+pub mod workspace;
 pub mod ws;
 
-use axum::{routing::{get, post}, Router};
+use axum::{routing::{delete, get, post}, Router};
 use rusqlite::Connection;
 use std::{path::PathBuf, sync::{Arc, Mutex}};
 use tokio::sync::broadcast;
@@ -66,6 +67,16 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/attachments", post(api::upload_attachment_handler))
         .route("/attachments/{id}", get(api::download_attachment_handler))
         .route("/attachments/{id}/signed-url", get(api::signed_url_attachment_handler))
+        .route("/workspace/snapshot", get(workspace::snapshot_handler))
+        .route("/workspace/skills", post(workspace::create_skill_handler))
+        .route("/workspace/skills/{id}", delete(workspace::delete_skill_handler))
+        .route("/workspace/prompts", post(workspace::create_prompt_handler))
+        .route("/workspace/prompts/{id}", delete(workspace::delete_prompt_handler))
+        .route("/workspace/crons", post(workspace::create_cron_handler))
+        .route("/workspace/crons/{id}/toggle", post(workspace::toggle_cron_handler))
+        .route("/workspace/crons/{id}", delete(workspace::delete_cron_handler))
+        .route("/workspace/accounts", post(workspace::upsert_account_handler))
+        .route("/workspace/accounts/{id}", delete(workspace::delete_account_handler))
         .route("/ws", get(ws::ws_handler))
         .route("/mcp", post(mcp::mcp_post).get(mcp::mcp_get).delete(mcp::mcp_delete))
         .layer(tower_http::cors::CorsLayer::permissive())

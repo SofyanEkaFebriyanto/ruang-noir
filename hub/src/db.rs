@@ -191,6 +191,34 @@ pub fn init_and_migrate(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspace_skills(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS workspace_prompts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL,
+            text TEXT NOT NULL,
+            created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS workspace_crons(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            expr TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_run INTEGER,
+            created_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS workspace_accounts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL UNIQUE,
+            quota_used INTEGER NOT NULL DEFAULT 0,
+            quota_limit INTEGER NOT NULL DEFAULT 100,
+            status TEXT NOT NULL DEFAULT 'aktif',
+            updated_at INTEGER NOT NULL);",
+    )?;
     Ok(())
 }
 

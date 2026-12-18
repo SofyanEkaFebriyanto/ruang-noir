@@ -409,6 +409,28 @@
   .adm-agent .who span{font-size:12px;color:var(--muted)}
   .adm-check{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);min-height:44px}
   .adm-check input{width:18px;height:18px}
+
+  /* v5.3: Hub-synced Muse Workspace view + responsive polish */
+  .ws-view{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+  .ws-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .ws-sub{font-size:13px;color:var(--muted);margin:4px 0 0}
+  .ws-tabs{display:flex;flex-wrap:wrap;gap:6px}
+  .ws-tab{background:var(--panel);color:var(--muted-strong);border:1px solid var(--line-strong);
+    border-radius:999px;padding:0 14px;min-height:40px;font-size:13px;font-weight:600}
+  .ws-tab.active{background:var(--accent-fill);color:var(--accent-ink);border-color:var(--accent-fill)}
+  .ws-pane{display:flex;flex-direction:column;gap:12px}
+  .ws-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;
+    padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  .ws-form input,.ws-form textarea{width:100%;background:var(--panel2);border:1px solid var(--line-strong);
+    color:var(--text);border-radius:8px;padding:9px 11px;font:inherit;min-height:44px}
+  .ws-form textarea{grid-column:1/-1;resize:vertical}
+  .ws-item{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);
+    border-radius:10px;background:var(--panel)}
+  .ws-item .who{flex:1;min-width:160px}
+  .ws-item .who b{display:block;font-size:14px;color:var(--text)}
+  .ws-item .who span{display:block;font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+  .ws-quota-track{width:100%;height:6px;border-radius:4px;background:var(--hover);overflow:hidden;margin-top:6px}
+  .ws-quota-fill{height:100%;background:var(--accent-fill)}
 </style>
 </head>
 <body data-tab="ruang">
@@ -418,6 +440,7 @@
     <p class="sub">Meja komando tim Muse</p>
     <button class="nav-item active" id="navRoomBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ruang tim</button>
     <button class="nav-item" id="navBoardBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>Papan tugas <span class="badge" id="boardBadge">0</span></button>
+    <button class="nav-item" id="navWorkspaceBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Workspace</button>
     <button class="nav-item" id="navAdminBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Hub &amp; Admin</button>
     <div class="theme-switch" role="group" aria-label="Pilih tema tampilan">
       <button type="button" data-theme-opt="light" aria-pressed="false">Terang</button>
@@ -487,6 +510,61 @@
       </div>
       <p id="boardStaleError" class="board-stale" hidden></p>
     </section>
+    <section id="workspaceView" class="ws-view" hidden aria-label="Muse Workspace">
+      <div class="ws-head">
+        <div>
+          <h2 class="board-title">Workspace</h2>
+          <p class="ws-sub">Tersinkron ke Hub (<code>/workspace/*</code>) untuk Linux &amp; Android</p>
+        </div>
+        <button type="button" id="wsRefreshBtn" class="adm-btn">Sinkronkan</button>
+      </div>
+      <div class="ws-tabs" role="tablist" aria-label="Modul Workspace">
+        <button type="button" class="ws-tab active" data-ws-tab="skills" role="tab" aria-selected="true">Skills</button>
+        <button type="button" class="ws-tab" data-ws-tab="prompts" role="tab" aria-selected="false">Prompt cepat</button>
+        <button type="button" class="ws-tab" data-ws-tab="crons" role="tab" aria-selected="false">Jadwal Cron</button>
+        <button type="button" class="ws-tab" data-ws-tab="accounts" role="tab" aria-selected="false">Akun &amp; Kuota</button>
+      </div>
+      <p id="wsStatus" class="adm-muted" aria-live="polite">Menunggu sinkronisasi dari Hub.</p>
+
+      <div class="ws-pane" data-ws-pane="skills">
+        <div class="ws-form">
+          <input id="wsSkillName" placeholder="Nama skill (mis. review-pr)" aria-label="Nama skill">
+          <input id="wsSkillDesc" placeholder="Deskripsi singkat" aria-label="Deskripsi skill">
+          <textarea id="wsSkillContent" rows="3" placeholder="Isi SKILL.md..." aria-label="Isi SKILL.md"></textarea>
+          <button type="button" id="wsAddSkillBtn" class="adm-primary">Tambah skill</button>
+        </div>
+        <div id="wsSkillsList" class="adm-list"></div>
+      </div>
+
+      <div class="ws-pane" data-ws-pane="prompts" hidden>
+        <div class="ws-form">
+          <input id="wsPromptLabel" placeholder="Label tombol (mis. Ringkas thread)" aria-label="Label prompt cepat">
+          <input id="wsPromptText" placeholder="Teks prompt yang dimasukkan ke composer..." aria-label="Isi prompt cepat">
+          <button type="button" id="wsAddPromptBtn" class="adm-primary">Tambah prompt</button>
+        </div>
+        <div id="wsPromptsList" class="adm-list"></div>
+      </div>
+
+      <div class="ws-pane" data-ws-pane="crons" hidden>
+        <div class="ws-form">
+          <input id="wsCronName" placeholder="Nama jadwal (mis. Digest pagi)" aria-label="Nama jadwal cron">
+          <input id="wsCronExpr" placeholder="Ekspresi cron (mis. 0 9 * * *)" aria-label="Ekspresi cron">
+          <input id="wsCronPrompt" placeholder="Instruksi yang dijalankan" aria-label="Prompt cron">
+          <button type="button" id="wsAddCronBtn" class="adm-primary">Tambah jadwal</button>
+        </div>
+        <div id="wsCronsList" class="adm-list"></div>
+      </div>
+
+      <div class="ws-pane" data-ws-pane="accounts" hidden>
+        <div class="ws-form">
+          <input id="wsAccLabel" placeholder="Label akun (mis. Muse Utama)" aria-label="Label akun">
+          <input id="wsAccUsed" type="number" min="0" placeholder="Terpakai" aria-label="Kuota terpakai">
+          <input id="wsAccLimit" type="number" min="1" placeholder="Batas (default 100)" aria-label="Batas kuota">
+          <button type="button" id="wsAddAccBtn" class="adm-primary">Simpan akun</button>
+        </div>
+        <div id="wsAccountsList" class="adm-list"></div>
+      </div>
+    </section>
   </main>
   <aside class="right">
     <h2>Hub Muse</h2>
@@ -519,6 +597,7 @@
   <button data-tab-btn="tooling" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>Tugas</button>
   <button data-tab-btn="ruang" type="button" class="active"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ruang tim</button>
   <button data-tab-btn="approve" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>Persetujuan</button>
+  <button data-tab-btn="workspace" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Workspace</button>
 </nav>
 
 <script>
@@ -683,8 +762,7 @@ $("panelReload").onclick = async () => {
         if (window._pendingHandoverTarget) {
           const target = window._pendingHandoverTarget;
           window._pendingHandoverTarget = null;
-          const summary = data.lines.slice(-6).map(l => `${l.mine ? "Sofyan" : agent}: ${l.text}`).join("
-");
+          const summary = data.lines.slice(-6).map(l => `${l.mine ? "Sofyan" : agent}: ${l.text}`).join("\n");
           if (invoke && summary) {
             invoke("wake_agent", {
               agent: target,
@@ -1748,6 +1826,7 @@ else $("pairing").hidden = false;
       { label: "Buka Ruang tim", cat: "Navigasi", run: () => document.getElementById("navRoomBtn")?.click() },
       { label: "Buka Papan tugas", cat: "Navigasi", run: () => document.getElementById("navBoardBtn")?.click() },
       { label: "Buka Hub & Admin (Agent, Token, Pairing)", cat: "Admin", run: () => window.rnOpenAdmin && window.rnOpenAdmin() },
+      { label: "Buka Workspace (Skills, Prompt, Cron, Kuota)", cat: "Navigasi", run: () => window.rnOpenWorkspace && window.rnOpenWorkspace() },
       { label: "Lampirkan file (maks 25 MB)", cat: "Aksi", run: () => document.getElementById("attachBtn")?.click() },
       { label: "Tema: Terang", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="light"]')?.click() },
       { label: "Tema: Gelap", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="dark"]')?.click() },
@@ -1958,6 +2037,194 @@ else $("pairing").hidden = false;
 
   // Hook into Quick Command Palette button list
   window.rnOpenAdmin = openAdm;
+})();
+
+/* v5.3: Muse Workspace UI synced with Hub /workspace/* endpoints */
+(() => {
+  const wsView = document.getElementById("workspaceView");
+  const roomView = document.getElementById("roomView");
+  const boardView = document.getElementById("boardView");
+  const wsBtn = document.getElementById("navWorkspaceBtn");
+  const wsStatus = document.getElementById("wsStatus");
+  let snap = { skills: [], prompts: [], crons: [], accounts: [] };
+
+  function showWorkspace() {
+    if (roomView) roomView.hidden = true;
+    if (boardView) boardView.hidden = true;
+    if (wsView) wsView.hidden = false;
+    document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+    wsBtn?.classList.add("active");
+    loadSnapshot();
+  }
+  function hideWorkspace() {
+    if (wsView) wsView.hidden = true;
+    wsBtn?.classList.remove("active");
+  }
+  window.rnOpenWorkspace = showWorkspace;
+
+  wsBtn?.addEventListener("click", showWorkspace);
+  document.getElementById("navRoomBtn")?.addEventListener("click", hideWorkspace);
+  document.getElementById("navBoardBtn")?.addEventListener("click", hideWorkspace);
+  document.querySelector('[data-tab-btn="workspace"]')?.addEventListener("click", () => {
+    document.querySelectorAll("[data-tab-btn]").forEach(b => b.classList.remove("active"));
+    document.querySelector('[data-tab-btn="workspace"]')?.classList.add("active");
+    showWorkspace();
+  });
+
+  document.querySelectorAll("[data-ws-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const t = btn.getAttribute("data-ws-tab");
+      document.querySelectorAll("[data-ws-tab]").forEach(b => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      document.querySelectorAll("[data-ws-pane]").forEach(p => {
+        p.hidden = p.getAttribute("data-ws-pane") !== t;
+      });
+    });
+  });
+
+  function renderAll() {
+    const sl = document.getElementById("wsSkillsList");
+    if (sl) {
+      sl.innerHTML = "";
+      if (!snap.skills.length) sl.innerHTML = '<p class="adm-muted">Belum ada skill tersimpan di Hub.</p>';
+      snap.skills.forEach(s => {
+        const row = document.createElement("div"); row.className = "ws-item";
+        const who = document.createElement("div"); who.className = "who";
+        const b = document.createElement("b"); b.textContent = s.name;
+        const sp = document.createElement("span"); sp.textContent = s.description || (s.content || "").slice(0, 120);
+        who.appendChild(b); who.appendChild(sp);
+        const del = document.createElement("button"); del.type = "button"; del.className = "adm-btn"; del.textContent = "Hapus";
+        del.onclick = async () => { await api("/workspace/skills/" + s.id, { method: "DELETE" }); loadSnapshot(); };
+        row.appendChild(who); row.appendChild(del); sl.appendChild(row);
+      });
+    }
+
+    const pl = document.getElementById("wsPromptsList");
+    if (pl) {
+      pl.innerHTML = "";
+      if (!snap.prompts.length) pl.innerHTML = '<p class="adm-muted">Belum ada prompt cepat tersimpan.</p>';
+      snap.prompts.forEach(p => {
+        const row = document.createElement("div"); row.className = "ws-item";
+        const who = document.createElement("div"); who.className = "who";
+        const b = document.createElement("b"); b.textContent = p.label;
+        const sp = document.createElement("span"); sp.textContent = p.text;
+        who.appendChild(b); who.appendChild(sp);
+        const use = document.createElement("button"); use.type = "button"; use.className = "adm-btn"; use.textContent = "Pakai";
+        use.onclick = () => {
+          hideWorkspace();
+          document.getElementById("navRoomBtn")?.click();
+          const inp = document.getElementById("input");
+          if (inp) { inp.value = (inp.value ? inp.value + " " : "") + p.text; inp.focus(); }
+        };
+        const del = document.createElement("button"); del.type = "button"; del.className = "adm-btn"; del.textContent = "Hapus";
+        del.onclick = async () => { await api("/workspace/prompts/" + p.id, { method: "DELETE" }); loadSnapshot(); };
+        row.appendChild(who); row.appendChild(use); row.appendChild(del); pl.appendChild(row);
+      });
+    }
+
+    const cl = document.getElementById("wsCronsList");
+    if (cl) {
+      cl.innerHTML = "";
+      if (!snap.crons.length) cl.innerHTML = '<p class="adm-muted">Belum ada jadwal cron tersimpan.</p>';
+      snap.crons.forEach(c => {
+        const row = document.createElement("div"); row.className = "ws-item";
+        const who = document.createElement("div"); who.className = "who";
+        const b = document.createElement("b"); b.textContent = c.name + " (" + c.expr + ")";
+        const sp = document.createElement("span"); sp.textContent = (c.enabled ? "Aktif · " : "Jeda · ") + c.prompt;
+        who.appendChild(b); who.appendChild(sp);
+        const tg = document.createElement("button"); tg.type = "button"; tg.className = "adm-btn"; tg.textContent = c.enabled ? "Jeda" : "Aktifkan";
+        tg.onclick = async () => { await api("/workspace/crons/" + c.id + "/toggle", { method: "POST", body: JSON.stringify({ enabled: !c.enabled }) }); loadSnapshot(); };
+        const del = document.createElement("button"); del.type = "button"; del.className = "adm-btn"; del.textContent = "Hapus";
+        del.onclick = async () => { await api("/workspace/crons/" + c.id, { method: "DELETE" }); loadSnapshot(); };
+        row.appendChild(who); row.appendChild(tg); row.appendChild(del); cl.appendChild(row);
+      });
+    }
+
+    const al = document.getElementById("wsAccountsList");
+    if (al) {
+      al.innerHTML = "";
+      if (!snap.accounts.length) al.innerHTML = '<p class="adm-muted">Belum ada akun kuota tersimpan.</p>';
+      snap.accounts.forEach(a => {
+        const pct = Math.min(100, Math.round(((a.quota_used || 0) / Math.max(1, a.quota_limit || 100)) * 100));
+        const row = document.createElement("div"); row.className = "ws-item";
+        const who = document.createElement("div"); who.className = "who";
+        const b = document.createElement("b"); b.textContent = a.label;
+        const sp = document.createElement("span"); sp.textContent = (a.quota_used || 0) + " / " + (a.quota_limit || 100) + " (" + pct + "%) · " + (a.status || "aktif");
+        const track = document.createElement("div"); track.className = "ws-quota-track";
+        const fill = document.createElement("div"); fill.className = "ws-quota-fill"; fill.style.width = pct + "%";
+        track.appendChild(fill);
+        who.appendChild(b); who.appendChild(sp); who.appendChild(track);
+        const del = document.createElement("button"); del.type = "button"; del.className = "adm-btn"; del.textContent = "Hapus";
+        del.onclick = async () => { await api("/workspace/accounts/" + a.id, { method: "DELETE" }); loadSnapshot(); };
+        row.appendChild(who); row.appendChild(del); al.appendChild(row);
+      });
+    }
+  }
+
+  async function loadSnapshot() {
+    if (wsStatus) wsStatus.textContent = "Menyinkronkan /workspace/snapshot...";
+    try {
+      const data = await api("/workspace/snapshot");
+      snap = {
+        skills: (data && data.skills) || [],
+        prompts: (data && data.prompts) || [],
+        crons: (data && data.crons) || [],
+        accounts: (data && data.accounts) || [],
+      };
+      if (wsStatus) wsStatus.textContent = "Tersinkron: " + snap.skills.length + " skill, " + snap.prompts.length + " prompt, " + snap.crons.length + " cron, " + snap.accounts.length + " akun.";
+      renderAll();
+    } catch (e) {
+      if (wsStatus) wsStatus.textContent = "Gagal sinkron ke Hub (/workspace/snapshot): " + (e.message || e);
+      renderAll();
+    }
+  }
+
+  document.getElementById("wsRefreshBtn")?.addEventListener("click", loadSnapshot);
+  document.getElementById("wsAddSkillBtn")?.addEventListener("click", async () => {
+    const name = document.getElementById("wsSkillName").value.trim();
+    const description = document.getElementById("wsSkillDesc").value.trim();
+    const content = document.getElementById("wsSkillContent").value;
+    if (!name) return;
+    await api("/workspace/skills", { method: "POST", body: JSON.stringify({ name, description, content }) });
+    document.getElementById("wsSkillName").value = "";
+    document.getElementById("wsSkillDesc").value = "";
+    document.getElementById("wsSkillContent").value = "";
+    loadSnapshot();
+  });
+  document.getElementById("wsAddPromptBtn")?.addEventListener("click", async () => {
+    const label = document.getElementById("wsPromptLabel").value.trim();
+    const text = document.getElementById("wsPromptText").value.trim();
+    if (!label || !text) return;
+    await api("/workspace/prompts", { method: "POST", body: JSON.stringify({ label, text }) });
+    document.getElementById("wsPromptLabel").value = "";
+    document.getElementById("wsPromptText").value = "";
+    loadSnapshot();
+  });
+  document.getElementById("wsAddCronBtn")?.addEventListener("click", async () => {
+    const name = document.getElementById("wsCronName").value.trim();
+    const expr = document.getElementById("wsCronExpr").value.trim();
+    const prompt = document.getElementById("wsCronPrompt").value.trim();
+    if (!name || !expr || !prompt) return;
+    await api("/workspace/crons", { method: "POST", body: JSON.stringify({ name, expr, prompt }) });
+    document.getElementById("wsCronName").value = "";
+    document.getElementById("wsCronExpr").value = "";
+    document.getElementById("wsCronPrompt").value = "";
+    loadSnapshot();
+  });
+  document.getElementById("wsAddAccBtn")?.addEventListener("click", async () => {
+    const label = document.getElementById("wsAccLabel").value.trim();
+    const quota_used = parseInt(document.getElementById("wsAccUsed").value || "0", 10) || 0;
+    const quota_limit = Math.max(1, parseInt(document.getElementById("wsAccLimit").value || "100", 10) || 100);
+    if (!label) return;
+    await api("/workspace/accounts", { method: "POST", body: JSON.stringify({ label, quota_used, quota_limit, status: "aktif" }) });
+    document.getElementById("wsAccLabel").value = "";
+    document.getElementById("wsAccUsed").value = "";
+    document.getElementById("wsAccLimit").value = "";
+    loadSnapshot();
+  });
 })();
 </script>
 
