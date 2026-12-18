@@ -331,6 +331,53 @@
   @media (prefers-reduced-motion: reduce){
     .theme-switch button,.head-theme-btn{transition:none}
   }
+
+  /* v5.1: inline SVG icons, compact 360px header, lightbox, instant Ctrl+K */
+  .ico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .nav-item{display:flex;align-items:center;gap:9px}
+  #boardBadge{float:none;margin-left:auto}
+  .tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;padding:8px 0}
+  .attach,.send{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+  .head-cmd-btn{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);color:var(--muted-strong);
+    border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:36px;font-size:12px}
+  .head-cmd-btn .cmd-hint{font-variant-numeric:tabular-nums;color:var(--muted)}
+  .room-head{min-width:0}
+  .room-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .conn{white-space:nowrap;flex:none}
+  @media (hover: hover) and (pointer: fine){
+    .head-cmd-btn:hover{border-color:var(--line-strong);color:var(--text)}
+    .qpal-list li:hover,.lightbox-act:hover{background:var(--hover)}
+  }
+  @media (max-width:700px){
+    .room-head{padding:10px 12px;gap:8px}
+    .room-title{font-size:15px}
+    .conn{font-size:12px;gap:5px}
+    .head-cmd-btn .cmd-hint{display:none}
+    .head-cmd-btn{min-width:44px;min-height:44px;justify-content:center;padding:0}
+    .head-theme-btn{min-width:44px;min-height:44px;padding:0 10px;font-size:12px}
+    .attach .btn-lbl{display:none}
+    .attach{min-width:44px;padding:0 12px}
+  }
+  .lightbox{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:16px}
+  .lightbox-scrim{position:absolute;inset:0;background:rgba(10,11,14,.78)}
+  .lightbox-card{position:relative;z-index:1;max-width:min(960px,96vw);max-height:90vh;display:flex;flex-direction:column;
+    background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;overflow:hidden;box-shadow:var(--shadow-float)}
+  .lightbox-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .lightbox-title{font-size:13px;font-weight:600;color:var(--text);min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lightbox-act{background:var(--panel2);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:0 12px;min-height:44px;font-size:13px;font-weight:600}
+  .lightbox-body{padding:12px;overflow:auto;display:flex;align-items:center;justify-content:center;background:var(--bg)}
+  .lightbox-body img{max-width:100%;max-height:74vh;border-radius:6px;display:block}
+  .qpal{position:fixed;inset:0;z-index:95;display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px 16px}
+  .qpal-scrim{position:absolute;inset:0;background:rgba(10,11,14,.55)}
+  .qpal-card{position:relative;z-index:1;width:min(520px,94vw);background:var(--panel);border:1px solid var(--line-strong);
+    border-radius:12px;overflow:hidden;box-shadow:var(--shadow-float)}
+  .qpal-card input{width:100%;border:0;border-bottom:1px solid var(--line);background:var(--panel);color:var(--text);
+    padding:14px 16px;font:inherit;font-size:15px;outline:none}
+  #qpalList{list-style:none;margin:0;padding:6px;max-height:320px;overflow:auto}
+  #qpalList li{padding:0 12px;min-height:44px;display:flex;align-items:center;justify-content:space-between;
+    border-radius:8px;cursor:pointer;color:var(--text);font-size:14px}
+  #qpalList li[aria-selected="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  #qpalList li .qp-cat{font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body data-tab="ruang">
@@ -338,8 +385,8 @@
   <aside class="left" aria-label="Navigasi utama">
     <h1>Ruang Noir</h1>
     <p class="sub">Meja komando tim Muse</p>
-    <button class="nav-item active" id="navRoomBtn" type="button">Ruang tim</button>
-    <button class="nav-item" id="navBoardBtn" type="button">Papan tugas <span class="badge" id="boardBadge">0</span></button>
+    <button class="nav-item active" id="navRoomBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ruang tim</button>
+    <button class="nav-item" id="navBoardBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>Papan tugas <span class="badge" id="boardBadge">0</span></button>
     <div class="theme-switch" role="group" aria-label="Pilih tema tampilan">
       <button type="button" data-theme-opt="light" aria-pressed="false">Terang</button>
       <button type="button" data-theme-opt="dark" aria-pressed="false">Gelap</button>
@@ -348,7 +395,7 @@
   </aside>
   <main>
     <div id="roomView">
-    <div class="room-head"><h2 class="room-title" id="roomTitle">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span><button type="button" class="head-theme-btn" id="mobileThemeBtn" aria-label="Ganti tema">Tema</button></div>
+    <div class="room-head"><h2 class="room-title" id="roomTitle">Ruang tim</h2><span class="conn" id="conn">menghubungkan</span><button type="button" class="head-cmd-btn" id="openCmdBtn" aria-label="Pencarian cepat (Ctrl+K)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span class="cmd-hint">Ctrl+K</span></button><button type="button" class="head-theme-btn" id="mobileThemeBtn" aria-label="Ganti tema">Tema</button></div>
     <div class="room-bar">
       <div class="chips" id="roomChips" role="group" aria-label="Pilih topik"></div>
       <div class="room-new">
@@ -377,10 +424,10 @@
       </div>
       <ul id="mentionMenu" class="mention-menu" role="listbox" aria-label="Saran mention" hidden></ul>
       <div class="composer-row">
-        <button class="attach" id="attachBtn" type="button">Lampiran</button>
+        <button class="attach" id="attachBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="btn-lbl">Lampiran</span></button>
         <input type="file" id="fileInput" hidden>
         <textarea id="input" rows="1" placeholder="Tulis pesan ke tim" aria-label="Tulis pesan ke tim" role="combobox" aria-expanded="false" aria-controls="mentionMenu"></textarea>
-        <button class="send" id="sendBtn" type="button">Kirim</button>
+        <button class="send" id="sendBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg><span>Kirim</span></button>
       </div>
     </div>
     </div>
@@ -432,9 +479,9 @@
 </div>
 
 <nav class="tabs" aria-label="Navigasi mobile">
-  <button data-tab-btn="tooling" type="button">Tugas</button>
-  <button data-tab-btn="ruang" type="button" class="active">Ruang tim</button>
-  <button data-tab-btn="approve" type="button">Persetujuan</button>
+  <button data-tab-btn="tooling" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>Tugas</button>
+  <button data-tab-btn="ruang" type="button" class="active"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ruang tim</button>
+  <button data-tab-btn="approve" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>Persetujuan</button>
 </nav>
 
 <script>
@@ -1416,6 +1463,157 @@ else $("pairing").hidden = false;
     });
   }
 })();
+
+/* v5.1: Lightbox gambar inline + Ctrl+K quick command palette (tanpa animasi) */
+(() => {
+  const lb = document.getElementById("imgLightbox");
+  const lbImg = document.getElementById("lbImg");
+  const lbTitle = document.getElementById("lbTitle");
+  const lbDl = document.getElementById("lbDownloadBtn");
+  const lbClose = document.getElementById("lbCloseBtn");
+  let lastTrigger = null, activeImgBtn = null;
+
+  function closeLb() {
+    if (!lb || lb.hidden) return;
+    lb.hidden = true;
+    lbImg.removeAttribute("src");
+    if (lastTrigger && typeof lastTrigger.focus === "function") lastTrigger.focus();
+    lastTrigger = null; activeImgBtn = null;
+  }
+
+  document.addEventListener("click", (e) => {
+    const closeEl = e.target.closest("[data-lb-close]");
+    if (closeEl) { closeLb(); return; }
+    const btn = e.target.closest(".att-img-btn");
+    if (btn && lb && !e.shiftKey) {
+      const img = btn.querySelector("img");
+      if (img && img.src) {
+        e.preventDefault();
+        e.stopPropagation();
+        lastTrigger = btn;
+        activeImgBtn = btn;
+        lbImg.src = img.src;
+        lbImg.alt = img.alt || "Gambar lampiran";
+        const cap = btn.querySelector(".att-img-cap");
+        lbTitle.textContent = cap ? cap.textContent.split(" · ")[0] : "Gambar lampiran";
+        lb.hidden = false;
+        lbClose.focus();
+      }
+    }
+  }, true);
+
+  if (lbDl) {
+    lbDl.addEventListener("click", () => {
+      if (!lbImg.src) return;
+      const a = document.createElement("a");
+      a.href = lbImg.src;
+      a.download = (lbTitle.textContent || "gambar").trim();
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+  }
+
+  /* Quick Command Palette */
+  const qp = document.getElementById("quickPalette");
+  const qpIn = document.getElementById("qpalInput");
+  const qpList = document.getElementById("qpalList");
+  const qpBtn = document.getElementById("openCmdBtn");
+  let qpItems = [], qpIdx = 0;
+
+  function buildActions() {
+    const acts = [
+      { label: "Buka Ruang tim", cat: "Navigasi", run: () => document.getElementById("navRoomBtn")?.click() },
+      { label: "Buka Papan tugas", cat: "Navigasi", run: () => document.getElementById("navBoardBtn")?.click() },
+      { label: "Lampirkan file (maks 25 MB)", cat: "Aksi", run: () => document.getElementById("attachBtn")?.click() },
+      { label: "Tema: Terang", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="light"]')?.click() },
+      { label: "Tema: Gelap", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="dark"]')?.click() },
+      { label: "Tema: Sistem", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="system"]')?.click() },
+    ];
+    document.querySelectorAll("#roomChips button").forEach(b => {
+      const name = (b.textContent || "").trim();
+      if (name) acts.push({ label: "Ruang: " + name, cat: "Topik", run: () => b.click() });
+    });
+    return acts;
+  }
+
+  function renderQp() {
+    const q = (qpIn.value || "").trim().toLowerCase();
+    qpItems = buildActions().filter(a => !q || (a.label + " " + a.cat).toLowerCase().includes(q));
+    qpIdx = Math.min(qpIdx, Math.max(0, qpItems.length - 1));
+    qpList.innerHTML = "";
+    qpItems.forEach((a, i) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(i === qpIdx));
+      const sp = document.createElement("span");
+      sp.textContent = a.label;
+      const ct = document.createElement("span");
+      ct.className = "qp-cat";
+      ct.textContent = a.cat;
+      li.appendChild(sp);
+      li.appendChild(ct);
+      li.addEventListener("click", () => { closeQp(); a.run(); });
+      qpList.appendChild(li);
+    });
+  }
+
+  function openQp() {
+    if (!qp) return;
+    qp.hidden = false;
+    qpIn.value = "";
+    qpIdx = 0;
+    renderQp();
+    qpIn.focus();
+  }
+
+  function closeQp() {
+    if (!qp || qp.hidden) return;
+    qp.hidden = true;
+  }
+
+  if (qpBtn) qpBtn.addEventListener("click", openQp);
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-qp-close]")) closeQp();
+  });
+  if (qpIn) {
+    qpIn.addEventListener("input", () => { qpIdx = 0; renderQp(); });
+    qpIn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); qpIdx = Math.min(qpItems.length - 1, qpIdx + 1); renderQp(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); qpIdx = Math.max(0, qpIdx - 1); renderQp(); }
+      else if (e.key === "Enter" && qpItems[qpIdx]) { e.preventDefault(); const fn = qpItems[qpIdx].run; closeQp(); fn(); }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (qp && qp.hidden) openQp(); else closeQp();
+    } else if (e.key === "Escape") {
+      if (lb && !lb.hidden) closeLb();
+      else if (qp && !qp.hidden) closeQp();
+    }
+  });
+})();
 </script>
+
+<div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
+  <div class="lightbox-scrim" data-lb-close="1"></div>
+  <div class="lightbox-card">
+    <div class="lightbox-head">
+      <span id="lbTitle" class="lightbox-title">Gambar</span>
+      <button type="button" id="lbDownloadBtn" class="lightbox-act">Unduh penuh</button>
+      <button type="button" id="lbCloseBtn" class="lightbox-act" data-lb-close="1" aria-label="Tutup pratinjau">Tutup</button>
+    </div>
+    <div class="lightbox-body"><img id="lbImg" alt=""></div>
+  </div>
+</div>
+
+<div id="quickPalette" class="qpal" role="dialog" aria-modal="true" aria-label="Navigasi cepat" hidden>
+  <div class="qpal-scrim" data-qp-close="1"></div>
+  <div class="qpal-card">
+    <input id="qpalInput" type="search" placeholder="Loncat ke ruang, papan tugas, atau tema..." aria-label="Cari aksi cepat" autocomplete="off">
+    <ul id="qpalList" role="listbox" aria-label="Daftar aksi cepat"></ul>
+  </div>
+</div>
 </body>
 </html>
