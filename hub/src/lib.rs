@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth;
 pub mod core;
+pub mod cron;
 pub mod db;
 pub mod mcp;
 pub mod routing;
@@ -45,6 +46,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         events,
         mcp_sessions: mcp::new_session_store(),
     };
+    cron::spawn_cron_runner(state.clone());
     Ok(Router::new()
         .route("/", get(api::index_ui))
         .route("/health", get(api::health))
