@@ -461,6 +461,58 @@
   @media (max-width:1279px) and (min-width:861px){
     body.panel-open .layout{grid-template-columns:60px minmax(0,1fr);padding-right:0}
   }
+
+  /* v5.5 Visual Match to v5 Full Rebuild: compact desktop chips, hairline message cards, clean spacing */
+  .room-bar{padding:10px 18px 6px;gap:8px}
+  .recipient-chips{padding:0 18px 10px;border-bottom:1px solid var(--line)}
+  .chips{gap:6px;padding:0}
+  .chips button{border:1px solid var(--line);border-radius:8px;padding:0 11px;min-height:32px;font-size:12.5px;
+    font-weight:500;background:transparent;color:var(--muted)}
+  .chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);
+    color:var(--accent);font-weight:600}
+  .room-new input{min-height:32px;border-radius:8px;border:1px solid var(--line);padding:0 10px;font-size:12.5px;
+    width:144px;background:var(--panel)}
+  .room-new button{min-height:32px;border-radius:8px;border:1px solid var(--line);padding:0 11px;font-size:12.5px;
+    font-weight:600;background:var(--panel2);color:var(--text)}
+
+  /* Message stream: clean v5 editorial hairline cards with subtle left identity stripe */
+  #messages{padding:18px 22px;gap:12px}
+  .msg{max-width:760px;background:var(--panel);border:1px solid var(--line);
+    border-left:3px solid var(--line-strong);border-radius:10px;padding:12px 14px}
+  .msg .meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--muted);margin-bottom:6px}
+  .msg .meta b{font-size:13px;font-weight:700}
+  .msg .quote{border-left:2px solid var(--line-strong);background:var(--panel2);border-radius:0 6px 6px 0;
+    padding:5px 10px;font-size:12.5px;color:var(--muted);margin:0 0 8px}
+  .msg .body{font-size:14.5px;line-height:1.58;color:var(--text)}
+  .msg .reply-btn{display:inline-flex;align-items:center;min-height:26px;padding:2px 8px;margin-top:8px;
+    border-radius:6px;border:1px solid transparent;text-decoration:none;font-size:12px;font-weight:600;color:var(--muted)}
+
+  /* Composer: calm hairline bar matching v5 */
+  .composer{padding:12px 18px;border-top:1px solid var(--line);background:var(--panel)}
+  .composer-row{gap:8px;align-items:center}
+  .recipient-indicator{font-size:12px;color:var(--muted);margin:0 0 7px}
+  textarea{border:1px solid var(--line);border-radius:10px;padding:10px 13px;font-size:14px;background:var(--panel2)}
+  .attach{border:1px solid var(--line);background:var(--panel2);min-height:40px;padding:0 13px;font-size:13px;font-weight:600}
+  .send{min-height:40px;padding:0 18px;font-size:13px}
+
+  /* Quiet focus indicator on desktop mouse click; keep crisp outline for keyboard Tab */
+  aside.left.rail .nav-item:focus:not(:focus-visible){outline:none}
+  .room-head{padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .head-cmd-btn{min-height:32px;border-radius:8px}
+
+  @media (hover: hover) and (pointer: fine){
+    .chips button:hover:not([aria-pressed="true"]){background:var(--panel2);color:var(--text);border-color:var(--line-strong)}
+    .room-new button:hover{background:var(--hover);border-color:var(--line-strong)}
+    .msg .reply-btn:hover{background:var(--panel2);color:var(--text);border-color:var(--line)}
+  }
+  /* Keep 44px thumb targets strictly on mobile / narrow touch screens */
+  @media (max-width:860px){
+    .chips button,.room-new input,.room-new button,.attach,.send,.msg .reply-btn{min-height:44px}
+    #messages{padding:14px 12px;gap:10px}
+    .room-bar{padding:8px 12px 6px}
+    .recipient-chips{padding:0 12px 8px}
+    .msg{padding:11px 12px}
+  }
 </style>
 </head>
 <body data-tab="ruang">
