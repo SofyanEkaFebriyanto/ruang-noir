@@ -378,6 +378,37 @@
     border-radius:8px;cursor:pointer;color:var(--text);font-size:14px}
   #qpalList li[aria-selected="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
   #qpalList li .qp-cat{font-size:12px;color:var(--muted)}
+
+  /* v5.2: Hub & Admin modal wired to /health, /pairing/codes, /admin/agents, signed-url */
+  .adm-modal{position:fixed;inset:0;z-index:92;display:flex;align-items:center;justify-content:center;padding:16px}
+  .adm-scrim{position:absolute;inset:0;background:rgba(10,11,14,.62)}
+  .adm-card{position:relative;z-index:1;width:min(640px,96vw);max-height:88vh;display:flex;flex-direction:column;
+    background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;overflow:hidden;box-shadow:var(--shadow-float)}
+  .adm-head{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+  .adm-title{font-family:var(--serif);font-size:18px;margin:0;flex:1;min-width:0}
+  .adm-body{padding:14px 16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+  .adm-sec{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--panel2)}
+  .adm-sec h3{font-size:14px;margin:0 0 10px;color:var(--text)}
+  .adm-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .adm-sec-head h3{margin:0}
+  .adm-row{display:flex;gap:8px;flex-wrap:wrap}
+  .adm-row input{flex:1;min-width:180px;background:var(--panel);border:1px solid var(--line-strong);
+    color:var(--text);border-radius:8px;padding:0 12px;min-height:44px;font:inherit}
+  .adm-btn{background:var(--panel);color:var(--text);border:1px solid var(--line-strong);
+    border-radius:8px;padding:0 12px;min-height:44px;font-size:13px;font-weight:600}
+  .adm-primary{background:var(--accent-fill);color:var(--accent-ink);border:1px solid var(--accent-fill);
+    border-radius:8px;padding:0 14px;min-height:44px;font-size:13px;font-weight:600}
+  .adm-muted{font-size:13px;color:var(--muted);margin:0}
+  .adm-out{margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line-strong);
+    background:var(--panel);font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere;color:var(--text)}
+  .adm-list{display:flex;flex-direction:column;gap:8px}
+  .adm-agent{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;border:1px solid var(--line);
+    border-radius:8px;background:var(--panel)}
+  .adm-agent .who{flex:1;min-width:140px}
+  .adm-agent .who b{display:block;font-size:14px}
+  .adm-agent .who span{font-size:12px;color:var(--muted)}
+  .adm-check{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);min-height:44px}
+  .adm-check input{width:18px;height:18px}
 </style>
 </head>
 <body data-tab="ruang">
@@ -387,6 +418,7 @@
     <p class="sub">Meja komando tim Muse</p>
     <button class="nav-item active" id="navRoomBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ruang tim</button>
     <button class="nav-item" id="navBoardBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>Papan tugas <span class="badge" id="boardBadge">0</span></button>
+    <button class="nav-item" id="navAdminBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Hub &amp; Admin</button>
     <div class="theme-switch" role="group" aria-label="Pilih tema tampilan">
       <button type="button" data-theme-opt="light" aria-pressed="false">Terang</button>
       <button type="button" data-theme-opt="dark" aria-pressed="false">Gelap</button>
@@ -1525,6 +1557,7 @@ else $("pairing").hidden = false;
     const acts = [
       { label: "Buka Ruang tim", cat: "Navigasi", run: () => document.getElementById("navRoomBtn")?.click() },
       { label: "Buka Papan tugas", cat: "Navigasi", run: () => document.getElementById("navBoardBtn")?.click() },
+      { label: "Buka Hub & Admin (Agent, Token, Pairing)", cat: "Admin", run: () => window.rnOpenAdmin && window.rnOpenAdmin() },
       { label: "Lampirkan file (maks 25 MB)", cat: "Aksi", run: () => document.getElementById("attachBtn")?.click() },
       { label: "Tema: Terang", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="light"]')?.click() },
       { label: "Tema: Gelap", cat: "Tampilan", run: () => document.querySelector('[data-theme-opt="dark"]')?.click() },
@@ -1594,6 +1627,148 @@ else $("pairing").hidden = false;
     }
   });
 })();
+
+/* v5.2: Integrasi endpoint Hub (/health, /pairing/codes, /admin/agents, rotate token, active toggle, signed-url) */
+(() => {
+  const modal = document.getElementById("adminModal");
+  const healthOut = document.getElementById("admHealthStatus");
+  const pairIn = document.getElementById("admPairName");
+  const pairOut = document.getElementById("admPairOut");
+  const agentsList = document.getElementById("admAgentsList");
+  const signedToggle = document.getElementById("admUseSignedUrl");
+  const SIGNED_KEY = "rn_use_signed_url";
+
+  if (signedToggle) {
+    try { signedToggle.checked = localStorage.getItem(SIGNED_KEY) === "1"; } catch (_) {}
+    signedToggle.addEventListener("change", () => {
+      try { localStorage.setItem(SIGNED_KEY, signedToggle.checked ? "1" : "0"); } catch (_) {}
+    });
+  }
+
+  // Global helper for signed URL with graceful fallback when storage is local
+  window.rnTrySignedUrl = async (id) => {
+    try { if (localStorage.getItem(SIGNED_KEY) !== "1") return null; } catch (_) { return null; }
+    try {
+      const data = await api("/attachments/" + id + "/signed-url");
+      return data && data.signed_url ? data.signed_url : null;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  function openAdm() {
+    if (!modal) return;
+    modal.hidden = false;
+    checkHealth();
+    loadAgents();
+  }
+  function closeAdm() { if (modal) modal.hidden = true; }
+
+  async function checkHealth() {
+    if (!healthOut) return;
+    healthOut.textContent = "Status Hub: mengecek /health...";
+    try {
+      const res = await fetch(store.hub + "/health");
+      const txt = await res.text();
+      healthOut.textContent = res.ok ? "Status Hub: sehat (" + txt.trim() + ")" : "Status Hub: HTTP " + res.status;
+    } catch (e) {
+      healthOut.textContent = "Status Hub: tidak terjangkau (" + (e.message || e) + ")";
+    }
+  }
+
+  async function createPairingCode() {
+    const name = (pairIn && pairIn.value.trim()) || "Perangkat baru";
+    pairOut.hidden = false;
+    pairOut.textContent = "Membuat kode pairing...";
+    try {
+      const d = await api("/pairing/codes", { method: "POST", body: JSON.stringify({ name }) });
+      pairOut.textContent = "Kode: " + d.code + " (berlaku " + (d.expires_in || 300) + " detik)";
+    } catch (e) {
+      pairOut.textContent = "Gagal membuat kode (butuh token admin): " + (e.message || e);
+    }
+  }
+
+  async function loadAgents() {
+    if (!agentsList) return;
+    agentsList.innerHTML = '<p class="adm-muted">Memuat /admin/agents...</p>';
+    try {
+      const d = await api("/admin/agents");
+      const arr = (d && d.agents) || [];
+      if (!arr.length) {
+        agentsList.innerHTML = '<p class="adm-muted">Tidak ada agent terdaftar.</p>';
+        return;
+      }
+      agentsList.innerHTML = "";
+      arr.forEach(a => {
+        const id = a.agent_id || a.id;
+        const active = a.is_active !== false && a.is_active !== 0;
+        const row = document.createElement("div");
+        row.className = "adm-agent";
+        const who = document.createElement("div");
+        who.className = "who";
+        const b = document.createElement("b");
+        b.textContent = id;
+        const sp = document.createElement("span");
+        sp.textContent = (active ? "Aktif" : "Nonaktif") + (a.status ? " · " + a.status : "");
+        who.appendChild(b); who.appendChild(sp);
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "adm-btn";
+        toggleBtn.textContent = active ? "Nonaktifkan" : "Aktifkan";
+        toggleBtn.addEventListener("click", async () => {
+          toggleBtn.disabled = true;
+          try {
+            await api("/admin/agents/" + encodeURIComponent(id) + "/active", {
+              method: "POST",
+              body: JSON.stringify({ is_active: !active })
+            });
+            loadAgents();
+          } catch (e) {
+            toggleBtn.disabled = false;
+            alert("Gagal ubah status agent: " + (e.message || e));
+          }
+        });
+
+        const rotBtn = document.createElement("button");
+        rotBtn.type = "button";
+        rotBtn.className = "adm-btn";
+        rotBtn.textContent = "Rotate token";
+        rotBtn.addEventListener("click", async () => {
+          if (!confirm("Rotate token untuk agent " + id + "? Token lama langsung tidak berlaku.")) return;
+          rotBtn.disabled = true;
+          try {
+            const res = await api("/admin/agents/" + encodeURIComponent(id) + "/token", { method: "POST" });
+            const out = document.createElement("div");
+            out.className = "adm-out";
+            out.textContent = "Token baru " + id + ": " + res.token;
+            row.appendChild(out);
+          } catch (e) {
+            rotBtn.disabled = false;
+            alert("Gagal rotate token: " + (e.message || e));
+          }
+        });
+
+        row.appendChild(who);
+        row.appendChild(toggleBtn);
+        row.appendChild(rotBtn);
+        agentsList.appendChild(row);
+      });
+    } catch (e) {
+      agentsList.innerHTML = '<p class="adm-muted">Gagal memuat /admin/agents (butuh token admin): ' + (e.message || e) + '</p>';
+    }
+  }
+
+  document.getElementById("navAdminBtn")?.addEventListener("click", openAdm);
+  document.getElementById("admHealthBtn")?.addEventListener("click", checkHealth);
+  document.getElementById("admPairBtn")?.addEventListener("click", createPairingCode);
+  document.getElementById("admReloadAgents")?.addEventListener("click", loadAgents);
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-adm-close]")) closeAdm(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modal && !modal.hidden) closeAdm(); });
+
+  // Hook into Quick Command Palette button list
+  window.rnOpenAdmin = openAdm;
+})();
 </script>
 
 <div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
@@ -1613,6 +1788,47 @@ else $("pairing").hidden = false;
   <div class="qpal-card">
     <input id="qpalInput" type="search" placeholder="Loncat ke ruang, papan tugas, atau tema..." aria-label="Cari aksi cepat" autocomplete="off">
     <ul id="qpalList" role="listbox" aria-label="Daftar aksi cepat"></ul>
+  </div>
+</div>
+
+<div id="adminModal" class="adm-modal" role="dialog" aria-modal="true" aria-label="Hub dan Admin" hidden>
+  <div class="adm-scrim" data-adm-close="1"></div>
+  <div class="adm-card">
+    <div class="adm-head">
+      <h2 class="adm-title">Hub &amp; Admin</h2>
+      <button type="button" id="admHealthBtn" class="adm-btn">Cek /health</button>
+      <button type="button" id="admCloseBtn" class="adm-btn" data-adm-close="1" aria-label="Tutup panel admin">Tutup</button>
+    </div>
+    <div class="adm-body">
+      <p id="admHealthStatus" class="adm-muted" aria-live="polite">Status Hub: belum dicek.</p>
+
+      <section class="adm-sec">
+        <h3>Buat kode pairing perangkat baru</h3>
+        <div class="adm-row">
+          <input id="admPairName" type="text" placeholder="Nama perangkat (mis. Android Sofyan)" aria-label="Nama perangkat baru">
+          <button type="button" id="admPairBtn" class="adm-primary">Buat kode</button>
+        </div>
+        <div id="admPairOut" class="adm-out" hidden></div>
+      </section>
+
+      <section class="adm-sec">
+        <div class="adm-sec-head">
+          <h3>Daftar agent &amp; token</h3>
+          <button type="button" id="admReloadAgents" class="adm-btn">Muat ulang</button>
+        </div>
+        <div id="admAgentsList" class="adm-list">
+          <p class="adm-muted">Klik Muat ulang untuk mengambil daftar agent dari /admin/agents.</p>
+        </div>
+      </section>
+
+      <section class="adm-sec">
+        <h3>Opsi unduh lampiran</h3>
+        <label class="adm-check">
+          <input type="checkbox" id="admUseSignedUrl">
+          Coba signed URL (<code>/attachments/{id}/signed-url</code>) sebelum fallback blob lokal
+        </label>
+      </section>
+    </div>
   </div>
 </div>
 </body>
