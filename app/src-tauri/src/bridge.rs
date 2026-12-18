@@ -12,7 +12,9 @@ use crate::{alert, backup, quota};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
+#[cfg(desktop)]
+use tauri::Manager;
 
 const SEND_SCRIPT: &str = include_str!("scripts/send.js");
 const SUBMIT_SCRIPT: &str = include_str!("scripts/submit.js");
@@ -171,26 +173,34 @@ pub async fn wake_agent(
         return Ok(format!("cooldown:{wait_secs}s"));
     }
 
-    let label = format!("panel-{agent}");
-    if app.get_webview(&label).is_none() {
-        if auto_open.unwrap_or(false) {
-            crate::open_panel_inner(app.clone(), &registry, agent.clone()).await?;
-            tokio::time::sleep(Duration::from_millis(1200)).await;
-        } else {
-            return Err("panel agent belum terbuka".into());
+    #[cfg(desktop)]
+    {
+        let label = format!("panel-{agent}");
+        if app.get_webview(&label).is_none() {
+            if auto_open.unwrap_or(false) {
+                crate::open_panel_inner(app.clone(), &registry, agent.clone()).await?;
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+            } else {
+                return Err("panel agent belum terbuka".into());
+            }
         }
+
+        let wv = app
+            .get_webview(&label)
+            .ok_or_else(|| "panel agent tidak tersedia".to_string())?;
+
+        let send_js = build_send_script(trimmed, append.unwrap_or(false))?;
+        wv.eval(&send_js).map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        wv.eval(SUBMIT_SCRIPT).map_err(|e| e.to_string())?;
+
+        Ok("woken".into())
     }
-
-    let wv = app
-        .get_webview(&label)
-        .ok_or_else(|| "panel agent tidak tersedia".to_string())?;
-
-    let send_js = build_send_script(trimmed, append.unwrap_or(false))?;
-    wv.eval(&send_js).map_err(|e| e.to_string())?;
-    tokio::time::sleep(Duration::from_millis(180)).await;
-    wv.eval(SUBMIT_SCRIPT).map_err(|e| e.to_string())?;
-
-    Ok("woken".into())
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, auto_open, append);
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
 #[tauri::command]
@@ -202,11 +212,19 @@ pub async fn probe_panel(
     if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
-    let wv = app
-        .get_webview(&format!("panel-{agent}"))
-        .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(&wrap_for_bridge("probe", PROBE_SCRIPT))
-        .map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        let wv = app
+            .get_webview(&format!("panel-{agent}"))
+            .ok_or_else(|| "panel belum terbuka".to_string())?;
+        wv.eval(&wrap_for_bridge("probe", PROBE_SCRIPT))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
 #[tauri::command]
@@ -218,11 +236,19 @@ pub async fn check_quota(
     if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
-    let wv = app
-        .get_webview(&format!("panel-{agent}"))
-        .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(&wrap_for_bridge("quota", QUOTA_SCRIPT))
-        .map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        let wv = app
+            .get_webview(&format!("panel-{agent}"))
+            .ok_or_else(|| "panel belum terbuka".to_string())?;
+        wv.eval(&wrap_for_bridge("quota", QUOTA_SCRIPT))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
 #[tauri::command]
@@ -234,11 +260,19 @@ pub async fn check_tasks(
     if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
-    let wv = app
-        .get_webview(&format!("panel-{agent}"))
-        .ok_or_else(|| "panel belum terbuka".to_string())?;
-    wv.eval(&wrap_for_bridge("tasks", TASKS_SCRIPT))
-        .map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        let wv = app
+            .get_webview(&format!("panel-{agent}"))
+            .ok_or_else(|| "panel belum terbuka".to_string())?;
+        wv.eval(&wrap_for_bridge("tasks", TASKS_SCRIPT))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
 #[tauri::command]
@@ -246,17 +280,25 @@ pub async fn read_chat(
     app: AppHandle,
     registry: State<'_, AgentRegistry>,
     agent: String,
-    limit: Option<usize>,
+    #[cfg_attr(not(desktop), allow(unused_variables))] limit: Option<usize>,
 ) -> Result<(), String> {
     if !registry.contains(&agent) {
         return Err("agent tidak dikenal".into());
     }
-    let wv = app
-        .get_webview(&format!("panel-{agent}"))
-        .ok_or_else(|| "panel belum terbuka".to_string())?;
-    let script = build_read_chat_script(limit.unwrap_or(12));
-    wv.eval(&wrap_for_bridge("chat", &script))
-        .map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        let wv = app
+            .get_webview(&format!("panel-{agent}"))
+            .ok_or_else(|| "panel belum terbuka".to_string())?;
+        let script = build_read_chat_script(limit.unwrap_or(12));
+        wv.eval(&wrap_for_bridge("chat", &script))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
 #[tauri::command]

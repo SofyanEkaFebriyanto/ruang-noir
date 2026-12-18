@@ -3,12 +3,16 @@ mod backup;
 mod bridge;
 mod quota;
 
-use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State};
+use tauri::State;
+#[cfg(desktop)]
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager};
 
 /// Tinggi toolbar panel di UI utama. Panel Muse selalu mulai di bawahnya
 /// supaya tombol Tutup / ganti agent / Reload tidak pernah tertutup panel.
+#[cfg(desktop)]
 const TOOLBAR_H: f64 = 52.0;
 
+#[cfg(desktop)]
 fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
@@ -29,13 +33,21 @@ fn panel_geometry(window: &tauri::Window) -> Result<(LogicalPosition<f64>, Logic
 
 #[tauri::command]
 async fn open_panel(
-    app: tauri::AppHandle,
-    registry: State<'_, bridge::AgentRegistry>,
-    agent: String,
+    #[cfg_attr(not(desktop), allow(unused_variables))] app: tauri::AppHandle,
+    #[cfg_attr(not(desktop), allow(unused_variables))] registry: State<'_, bridge::AgentRegistry>,
+    #[cfg_attr(not(desktop), allow(unused_variables))] agent: String,
 ) -> Result<(), String> {
-    open_panel_inner(app, &registry, agent).await
+    #[cfg(desktop)]
+    {
+        return open_panel_inner(app, &registry, agent).await;
+    }
+    #[cfg(not(desktop))]
+    {
+        Err("panel Muse hanya tersedia di desktop".into())
+    }
 }
 
+#[cfg(desktop)]
 pub(crate) async fn open_panel_inner(
     app: tauri::AppHandle,
     registry: &bridge::AgentRegistry,
@@ -89,9 +101,10 @@ pub(crate) async fn open_panel_inner(
 
 #[tauri::command]
 async fn close_panels(
-    app: tauri::AppHandle,
-    registry: State<'_, bridge::AgentRegistry>,
+    #[cfg_attr(not(desktop), allow(unused_variables))] app: tauri::AppHandle,
+    #[cfg_attr(not(desktop), allow(unused_variables))] registry: State<'_, bridge::AgentRegistry>,
 ) -> Result<(), String> {
+    #[cfg(desktop)]
     for agent in registry.list() {
         if let Some(wv) = app.get_webview(&format!("panel-{agent}")) {
             let _ = wv.close();
@@ -102,16 +115,23 @@ async fn close_panels(
 
 #[tauri::command]
 async fn reload_panel(
-    app: tauri::AppHandle,
-    registry: State<'_, bridge::AgentRegistry>,
-    agent: String,
+    #[cfg_attr(not(desktop), allow(unused_variables))] app: tauri::AppHandle,
+    #[cfg_attr(not(desktop), allow(unused_variables))] registry: State<'_, bridge::AgentRegistry>,
+    #[cfg_attr(not(desktop), allow(unused_variables))] agent: String,
 ) -> Result<(), String> {
-    if !registry.contains(&agent) {
-        return Err("agent tidak dikenal".into());
+    #[cfg(desktop)]
+    {
+        if !registry.contains(&agent) {
+            return Err("agent tidak dikenal".into());
+        }
+        return match app.get_webview(&format!("panel-{agent}")) {
+            Some(wv) => wv.reload().map_err(|e| e.to_string()),
+            None => Err("panel belum terbuka".into()),
+        };
     }
-    match app.get_webview(&format!("panel-{agent}")) {
-        Some(wv) => wv.reload().map_err(|e| e.to_string()),
-        None => Err("panel belum terbuka".into()),
+    #[cfg(not(desktop))]
+    {
+        Err("panel Muse hanya tersedia di desktop".into())
     }
 }
 
@@ -122,23 +142,26 @@ pub fn run() {
         .manage(bridge::WakeCooldown::default())
         .manage(bridge::AlertRegistry::default())
         .manage(bridge::QuotaRegistry::default())
-        .setup(|app| {
-            let handle = app.handle().clone();
-            if let Some(window) = app.get_window("main") {
-                let win = window.clone();
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::Resized(_) = event {
-                        if let Ok((pos, size)) = panel_geometry(&win) {
-                            let reg = handle.state::<bridge::AgentRegistry>();
-                            for agent in reg.list() {
-                                if let Some(wv) = handle.get_webview(&format!("panel-{agent}")) {
-                                    let _ = wv.set_position(pos);
-                                    let _ = wv.set_size(size);
+        .setup(|#[cfg_attr(not(desktop), allow(unused_variables))] app| {
+            #[cfg(desktop)]
+            {
+                let handle = app.handle().clone();
+                if let Some(window) = app.get_window("main") {
+                    let win = window.clone();
+                    window.on_window_event(move |event| {
+                        if let tauri::WindowEvent::Resized(_) = event {
+                            if let Ok((pos, size)) = panel_geometry(&win) {
+                                let reg = handle.state::<bridge::AgentRegistry>();
+                                for agent in reg.list() {
+                                    if let Some(wv) = handle.get_webview(&format!("panel-{agent}")) {
+                                        let _ = wv.set_position(pos);
+                                        let _ = wv.set_size(size);
+                                    }
                                 }
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
             Ok(())
         })
