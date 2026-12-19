@@ -2368,42 +2368,192 @@ $("hubPairOpenBtn")?.addEventListener("click", () => {
     });
 });
 
-// Hub Admin, Health, Pairing Code, Agents, and Audit Log Modal
-$("hubAdminOpenBtn")?.addEventListener("click", async () => {
-  if (!hasHub()) { toast("Hubungkan ke Hub dulu lewat Atur Hub"); return; }
-  try {
-    const [health, agentsRes, auditRes] = await Promise.all([
-      hubApi("/health").catch(e => "error: " + e.message),
-      hubApi("/admin/agents").catch(() => ({ agents: [] })),
-      hubApi("/audit").catch(() => ({ events: [] })),
-    ]);
-    const agents = agentsRes.agents || [];
-    const events = (auditRes.events || auditRes.audit || []).slice(0, 8);
-    const agentRows = agents.map(a => `<div class="setting-row" style="padding:6px 0"><span><b>${esc(a.agent_id || a.name)}</b> (${a.is_active ? "aktif" : "nonaktif"})</span><button type="button" class="btn-sm" data-rot="${esc(a.agent_id)}">Rotate Token</button></div>`).join("") || "<p>Tidak ada agent.</p>";
-    const auditRows = events.map(e => `<div class="mono" style="font-size:11px;padding:3px 0">${esc(e.action || e.event || "")} · ${esc(e.actor || "")}</div>`).join("") || "<p>Belum ada audit log.</p>";
-    openModal("Hub Admin & Audit", "Health: " + String(health),
-      `<div style="margin-bottom:8px"><button type="button" class="btn-sm" id="genPairCodeBtn">Buat Kode Pairing Baru</button> <span id="pairCodeOut" class="mono"></span></div>
-       <h4 style="margin:8px 0 4px">Agents</h4>${agentRows}
-       <h4 style="margin:10px 0 4px">Audit Terbaru</h4>${auditRows}`,
-      "Tutup", () => {});
-    setTimeout(() => {
-      $("genPairCodeBtn")?.addEventListener("click", async () => {
+// Wire Chat Muse (view-chat) sending to Hub room chat-<agent>
+const __origChatSend = $("chatSendBtn")?.onclick;
+if ($("chatSendBtn")) {
+  $("chatSendBtn").onclick = () => {
+    const txt = $("chatInput").value.trim();
+    const agent = STATE.activeAgent || "rakit";
+    if (__origChatSend) __origChatSend();
+    if (txt && hasHub()) {
+      hubApi("/messages", { method:"POST", body: JSON.stringify({ body: txt, room: "chat-" + agent }) })
+        .catch(e => toast("Gagal kirim Chat Muse ke Hub: " + e.message));
+    }
+  };
+}
+
+// Wire Grup Multi-AI (view-grup) sending to Hub room grup-<id>
+const __origGroupSend = $("groupSendBtn")?.onclick;
+if ($("groupSendBtn")) {
+  $("groupSendBtn").onclick = () => {
+    const txt = $("groupInput").value.trim();
+    const gid = STATE.activeGroup || "default";
+    if (__origGroupSend) __origGroupSend();
+    if (txt && hasHub()) {
+      hubApi("/messages", { method:"POST", body: JSON.stringify({ body: txt, room: "grup-" + gid }) })
+        .catch(e => toast("Gagal kirim Grup ke Hub: " + e.message));
+    }
+  };
+}
+
+// Wire Lightbox download button to Hub signed URL when available
+const __origLbDownload = $("lbDownloadBtn")?.onclick;
+if ($("lbDownloadBtn")) {
+  $("lbDownloadBtn").onclick = async () => {
+    const imgSrc = ($("lbImg") && $("lbImg").src) || "";
+    const m = imgSrc.match(/\/attachments\/(\d+)/);
+    if (m && hasHub()) {
+      try {
+        const res = await hubApi("/attachments/" + m[1] + "/signed-url");
+        const dlUrl = res.url ? (res.url.startsWith("http") ? res.url : hubBase() + res.url) : (hubBase() + "/attachments/" + m[1]);
+        window.open(dlUrl, "_blank");
+        toast("Membuka signed URL lampiran");
+        return;
+      } catch (e) {
+        toast("Fallback unduh langsung: " + e.message);
+        window.open(hubBase() + "/attachments/" + m[1], "_blank");
+        return;
+      }
+    }
+    if (__origLbDownload) __origLbDownload();
+  };
+}
+
+// Wire RNB1 encrypted backup & restore to Tauri desktop commands when available
+if ($("backupBtn")) {
+  const __origBackup = $("backupBtn").onclick;
+  $("backupBtn").onclick = () => {
+    const inv = tauriInvoke();
+    if (!inv) return __origBackup && __origBackup();
+    openModal("Buat backup RNB1", "Backup mengenkripsi akun, sesi, skills, dan prompt dengan Argon2id + AES-256-GCM.",
+      `<label for="bkPass">Kata sandi backup (minimal 12 karakter)</label><input id="bkPass" type="password" placeholder="Masukkan minimal 12 karakter">`,
+      "Buat backup", async () => {
+        const pass = ($("bkPass")?.value || "").trim();
+        if (pass.length < 12) { toast("Kata sandi minimal 12 karakter"); return; }
         try {
-          const r = await hubApi("/pairing/codes", { method:"POST", body: JSON.stringify({ name: "device-" + Date.now() }) });
-          $("pairCodeOut").textContent = r.code || JSON.stringify(r);
-        } catch(e) { toast("Gagal buat kode: " + e.message); }
+          const payload = JSON.stringify({ agents: STATE.agents, skills: STATE.skills, prompts: STATE.prompts, crons: STATE.crons });
+          await inv("seal_backup_file", { password: pass, payload, path: "ruang-noir.rnb1" });
+          toast("Backup RNB1 tersimpan di ruang-noir.rnb1");
+        } catch(e) { toast("Gagal backup: " + (e.message || e)); }
       });
-      document.querySelectorAll("[data-rot]").forEach(b => b.onclick = async () => {
+  };
+}
+if ($("restoreBtn")) {
+  $("restoreBtn").onclick = () => {
+    const inv = tauriInvoke();
+    if (!inv) { toast("Pemulihan backup tersedia di app desktop Linux"); return; }
+    openModal("Pulihkan backup RNB1", "Masukkan kata sandi untuk membuka file ruang-noir.rnb1.",
+      `<label for="rsPass">Kata sandi backup</label><input id="rsPass" type="password" placeholder="Kata sandi backup">`,
+      "Pulihkan", async () => {
+        const pass = ($("rsPass")?.value || "").trim();
         try {
-          const r = await hubApi("/admin/agents/" + encodeURIComponent(b.dataset.rot) + "/token", { method:"POST" });
-          toast("Token dirotasi: " + (r.token ? r.token.slice(0,10) + "..." : "OK"));
-        } catch(e) { toast("Gagal rotate: " + e.message); }
+          const raw = await inv("open_backup_file", { password: pass, path: "ruang-noir.rnb1" });
+          const data = typeof raw === "string" ? JSON.parse(raw) : raw;
+          if (data.skills) STATE.skills = data.skills;
+          if (data.prompts) STATE.prompts = data.prompts;
+          if (data.crons) STATE.crons = data.crons;
+          renderSkills(); renderQuickPrompts(); renderCron();
+          toast("Backup RNB1 dipulihkan");
+        } catch(e) { toast("Gagal restore: " + (e.message || e)); }
       });
-    }, 50);
-  } catch (e) {
-    toast("Gagal buka Admin: " + e.message);
-  }
-});
+  };
+}
+
+// Upgrade Hub Admin modal to also support Agent Active toggle, Workspace Accounts CRUD, and Decisions
+if ($("hubAdminOpenBtn")) {
+  $("hubAdminOpenBtn").onclick = async () => {
+    if (!hasHub()) { toast("Hubungkan ke Hub dulu lewat Atur Hub"); return; }
+    try {
+      const [health, agentsRes, auditRes, wsSnap] = await Promise.all([
+        hubApi("/health").catch(e => "error: " + e.message),
+        hubApi("/admin/agents").catch(() => ({ agents: [] })),
+        hubApi("/audit").catch(() => ({ events: [] })),
+        hubApi("/workspace/snapshot").catch(() => ({ accounts: [] })),
+      ]);
+      const agents = agentsRes.agents || [];
+      const events = (auditRes.events || auditRes.audit || []).slice(0, 8);
+      const accounts = wsSnap.accounts || [];
+      const agentRows = agents.map(a => `<div class="setting-row" style="padding:6px 0;gap:6px;flex-wrap:wrap">
+        <span><b>${esc(a.agent_id || a.name)}</b> (${a.is_active ? "aktif" : "nonaktif"})</span>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn-sm" data-act="${esc(a.agent_id)}" data-cur="${a.is_active ? "1" : "0"}">${a.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
+          <button type="button" class="btn-sm" data-rot="${esc(a.agent_id)}">Rotate Token</button>
+        </div></div>`).join("") || "<p>Tidak ada agent.</p>";
+      const accRows = accounts.map(a => `<div class="setting-row" style="padding:4px 0">
+        <span><b>${esc(a.label)}</b> · ${a.quota_used}/${a.quota_limit} (${esc(a.status)})</span>
+        <button type="button" class="btn-sm" data-delacc="${a.id}">Hapus</button></div>`).join("") || "<p>Belum ada akun tersimpan.</p>";
+      const auditRows = events.map(e => `<div class="mono" style="font-size:11px;padding:3px 0">${esc(e.action || e.event || "")} · ${esc(e.actor || "")}</div>`).join("") || "<p>Belum ada audit log.</p>";
+      openModal("Hub Admin & Audit", "Health: " + String(health),
+        `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+           <button type="button" class="btn-sm" id="genPairCodeBtn">Buat Kode Pairing</button>
+           <button type="button" class="btn-sm" id="addWsAccBtn">+ Akun Workspace</button>
+           <button type="button" class="btn-sm" id="addDecBtn">+ Decision</button>
+           <span id="pairCodeOut" class="mono"></span>
+         </div>
+         <h4 style="margin:8px 0 4px">Agents</h4>${agentRows}
+         <h4 style="margin:10px 0 4px">Akun Workspace</h4>${accRows}
+         <h4 style="margin:10px 0 4px">Audit Terbaru</h4>${auditRows}`,
+        "Tutup", () => {});
+      setTimeout(() => {
+        $("genPairCodeBtn")?.addEventListener("click", async () => {
+          try {
+            const r = await hubApi("/pairing/codes", { method:"POST", body: JSON.stringify({ name: "device-" + Date.now() }) });
+            $("pairCodeOut").textContent = r.code || JSON.stringify(r);
+          } catch(e) { toast("Gagal buat kode: " + e.message); }
+        });
+        $("addWsAccBtn")?.addEventListener("click", () => {
+          openModal("Tambah Akun Workspace", "Simpan quota akun ke Hub.",
+            `<label for="waLbl">Label</label><input id="waLbl" placeholder="misal: rakit">
+             <label for="waUsed">Quota Terpakai</label><input id="waUsed" type="number" value="0">
+             <label for="waLim">Quota Maks</label><input id="waLim" type="number" value="100">`,
+            "Simpan", async () => {
+              const label = $("waLbl").value.trim();
+              if (!label) return;
+              try {
+                await hubApi("/workspace/accounts", { method:"POST", body: JSON.stringify({ label, quota_used: Number($("waUsed").value||0), quota_limit: Number($("waLim").value||100), status: "active" }) });
+                toast("Akun disimpan"); syncFromHub();
+              } catch(e) { toast("Gagal simpan akun: " + e.message); }
+            });
+        });
+        $("addDecBtn")?.addEventListener("click", () => {
+          openModal("Buat Decision Card", "Kirim keputusan baru ke Hub.",
+            `<label for="dcQ">Pertanyaan</label><input id="dcQ" placeholder="Lanjut rilis v5?">
+             <label for="dcOpts">Opsi (pisah koma)</label><input id="dcOpts" value="Lanjut,Tahan">`,
+            "Kirim", async () => {
+              const question = $("dcQ").value.trim();
+              const options = ($("dcOpts").value || "").split(",").map(s => s.trim()).filter(Boolean);
+              if (!question || options.length < 2) return;
+              try {
+                await hubApi("/decisions", { method:"POST", body: JSON.stringify({ question, options }) });
+                toast("Decision card terkirim");
+              } catch(e) { toast("Gagal buat decision: " + e.message); }
+            });
+        });
+        document.querySelectorAll("[data-rot]").forEach(b => b.onclick = async () => {
+          try {
+            const r = await hubApi("/admin/agents/" + encodeURIComponent(b.dataset.rot) + "/token", { method:"POST" });
+            toast("Token dirotasi: " + (r.token ? r.token.slice(0,10) + "..." : "OK"));
+          } catch(e) { toast("Gagal rotate: " + e.message); }
+        });
+        document.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+          const next = b.dataset.cur !== "1";
+          try {
+            await hubApi("/admin/agents/" + encodeURIComponent(b.dataset.act) + "/active", { method:"POST", body: JSON.stringify({ is_active: next }) });
+            toast("Status agent diperbarui");
+          } catch(e) { toast("Gagal ubah status: " + e.message); }
+        });
+        document.querySelectorAll("[data-delacc]").forEach(b => b.onclick = async () => {
+          try {
+            await hubApi("/workspace/accounts/" + b.dataset.delacc, { method:"DELETE" });
+            toast("Akun dihapus"); syncFromHub();
+          } catch(e) { toast("Gagal hapus akun: " + e.message); }
+        });
+      }, 50);
+    } catch (e) {
+      toast("Gagal buka Admin: " + e.message);
+    }
+  };
+}
 
 // Auto-sync on startup when credentials exist
 if (hasHub()) syncFromHub();
