@@ -252,6 +252,76 @@ fn tool_definitions() -> Value {
             "name": "daftar_agen",
             "description": "Lihat daftar anggota aktif tim dan wilayah kerja (tanpa token/rahasia).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "ambil_workspace",
+            "description": "Ambil snapshot workspace (skills, prompts, crons, accounts) dari Hub.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "simpan_skill",
+            "description": "Simpan skill baru ke workspace_skills di Hub.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "content": {"type": "string"}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "simpan_prompt",
+            "description": "Simpan prompt cepat baru ke workspace_prompts di Hub.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "text": {"type": "string"}
+                },
+                "required": ["label", "text"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "buat_cron",
+            "description": "Buat jadwal cron UTC 5-field baru di workspace_crons Hub.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "expr": {"type": "string"},
+                    "prompt": {"type": "string"}
+                },
+                "required": ["name", "expr", "prompt"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "daftar_keputusan",
+            "description": "Lihat daftar kartu keputusan (open dan resolved) di Hub.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "description": "Filter opsional: open atau resolved"}
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "buat_keputusan",
+            "description": "Buat kartu keputusan baru di Hub (otomatis tampil di UI owner lewat WebSocket).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "string"}, "minItems": 2}
+                },
+                "required": ["question", "options"],
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -414,6 +484,145 @@ fn execute_tool(state: &AppState, agent_id: &str, name: &str, args: &Value) -> V
             match list_agents_public(&db, false) {
                 Ok(agents) => tool_ok(json!({"agents": agents})),
                 Err(e) => tool_err(e.message()),
+            }
+        }
+        "ambil_workspace" => {
+            let db = state.db.lock().unwrap();
+            let skills = db.prepare("SELECT id, name, description, content, updated_at FROM workspace_skills ORDER BY id DESC")
+                .and_then(|mut s| {
+                    s.query_map([], |r| Ok(json!({"id": r.get::<_,i64>(0)?, "name": r.get::<_,String>(1)?, "description": r.get::<_,String>(2)?, "content": r.get::<_,String>(3)?, "updated_at": r.get::<_,i64>(4)?})))
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                }).unwrap_or_default();
+            let prompts = db.prepare("SELECT id, label, text, created_at FROM workspace_prompts ORDER BY id DESC")
+                .and_then(|mut s| {
+                    s.query_map([], |r| Ok(json!({"id": r.get::<_,i64>(0)?, "label": r.get::<_,String>(1)?, "text": r.get::<_,String>(2)?, "created_at": r.get::<_,i64>(3)?})))
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                }).unwrap_or_default();
+            let crons = db.prepare("SELECT id, name, expr, prompt, enabled, last_run, created_at FROM workspace_crons ORDER BY id DESC")
+                .and_then(|mut s| {
+                    s.query_map([], |r| Ok(json!({"id": r.get::<_,i64>(0)?, "name": r.get::<_,String>(1)?, "expr": r.get::<_,String>(2)?, "prompt": r.get::<_,String>(3)?, "enabled": r.get::<_,i64>(4)? != 0, "last_run": r.get::<_,Option<i64>>(5)?, "created_at": r.get::<_,i64>(6)?})))
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                }).unwrap_or_default();
+            let accounts = db.prepare("SELECT id, label, quota_used, quota_limit, status, updated_at FROM workspace_accounts ORDER BY id ASC")
+                .and_then(|mut s| {
+                    s.query_map([], |r| Ok(json!({"id": r.get::<_,i64>(0)?, "label": r.get::<_,String>(1)?, "quota_used": r.get::<_,i64>(2)?, "quota_limit": r.get::<_,i64>(3)?, "status": r.get::<_,String>(4)?, "updated_at": r.get::<_,i64>(5)?})))
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                }).unwrap_or_default();
+            tool_ok(json!({"skills": skills, "prompts": prompts, "crons": crons, "accounts": accounts}))
+        }
+        "simpan_skill" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() { return tool_err("parameter 'name' wajib diisi"); }
+            let desc = args.get("description").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let ts = now();
+            let db = state.db.lock().unwrap();
+            match db.execute("INSERT INTO workspace_skills(name, description, content, updated_at) VALUES(?1, ?2, ?3, ?4)", rusqlite::params![name, desc, content, ts]) {
+                Ok(_) => {
+                    let id = db.last_insert_rowid();
+                    let _ = crate::core::write_audit(&db, agent_id, "mcp.skill_created", "skill", &id.to_string(), json!({"name": name}));
+                    tool_ok(json!({"id": id, "name": name, "description": desc, "content": content, "updated_at": ts}))
+                }
+                Err(e) => tool_err(e.to_string()),
+            }
+        }
+        "simpan_prompt" => {
+            let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if label.is_empty() || text.is_empty() { return tool_err("parameter 'label' dan 'text' wajib diisi"); }
+            let ts = now();
+            let db = state.db.lock().unwrap();
+            match db.execute("INSERT INTO workspace_prompts(label, text, created_at) VALUES(?1, ?2, ?3)", rusqlite::params![label, text, ts]) {
+                Ok(_) => {
+                    let id = db.last_insert_rowid();
+                    let _ = crate::core::write_audit(&db, agent_id, "mcp.prompt_created", "prompt", &id.to_string(), json!({"label": label}));
+                    tool_ok(json!({"id": id, "label": label, "text": text, "created_at": ts}))
+                }
+                Err(e) => tool_err(e.to_string()),
+            }
+        }
+        "buat_cron" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let expr = args.get("expr").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let prompt = args.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || expr.is_empty() || prompt.is_empty() { return tool_err("parameter 'name', 'expr', dan 'prompt' wajib diisi"); }
+            let ts = now();
+            let db = state.db.lock().unwrap();
+            match db.execute("INSERT INTO workspace_crons(name, expr, prompt, enabled, created_at) VALUES(?1, ?2, ?3, 1, ?4)", rusqlite::params![name, expr, prompt, ts]) {
+                Ok(_) => {
+                    let id = db.last_insert_rowid();
+                    let _ = crate::core::write_audit(&db, agent_id, "mcp.cron_created", "cron", &id.to_string(), json!({"name": name, "expr": expr}));
+                    tool_ok(json!({"id": id, "name": name, "expr": expr, "prompt": prompt, "enabled": true, "created_at": ts}))
+                }
+                Err(e) => tool_err(e.to_string()),
+            }
+        }
+        "daftar_keputusan" => {
+            let status = args.get("status").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let db = state.db.lock().unwrap();
+            let sql = if status.is_some() {
+                "SELECT id, question, options, author, chosen, chosen_by, chosen_at, status, created_at FROM decisions WHERE status = ?1 ORDER BY id DESC"
+            } else {
+                "SELECT id, question, options, author, chosen, chosen_by, chosen_at, status, created_at FROM decisions ORDER BY id DESC"
+            };
+            let res = db.prepare(sql).and_then(|mut s| {
+                let mapper = |r: &rusqlite::Row<'_>| {
+                    let opts_raw: String = r.get(2)?;
+                    let opts: Value = serde_json::from_str(&opts_raw).unwrap_or_else(|_| json!([]));
+                    Ok(json!({
+                        "id": r.get::<_,i64>(0)?,
+                        "question": r.get::<_,String>(1)?,
+                        "options": opts,
+                        "author": r.get::<_,String>(3)?,
+                        "chosen": r.get::<_,Option<String>>(4)?,
+                        "chosen_by": r.get::<_,Option<String>>(5)?,
+                        "chosen_at": r.get::<_,Option<i64>>(6)?,
+                        "status": r.get::<_,String>(7)?,
+                        "created_at": r.get::<_,i64>(8)?
+                    }))
+                };
+                if let Some(ref st) = status {
+                    s.query_map(rusqlite::params![st], mapper).and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                } else {
+                    s.query_map([], mapper).and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                }
+            });
+            match res {
+                Ok(decisions) => tool_ok(json!({"decisions": decisions})),
+                Err(e) => tool_err(e.to_string()),
+            }
+        }
+        "buat_keputusan" => {
+            let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let options: Vec<String> = args.get("options")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            if question.is_empty() || options.len() < 2 {
+                return tool_err("parameter 'question' dan minimal 2 'options' wajib diisi");
+            }
+            let opts_json = serde_json::to_string(&options).unwrap_or_else(|_| "[]".into());
+            let ts = now();
+            let created = {
+                let db = state.db.lock().unwrap();
+                match db.execute(
+                    "INSERT INTO decisions(question, options, author, status, created_at) VALUES(?1, ?2, ?3, 'open', ?4)",
+                    rusqlite::params![question, opts_json, agent_id, ts]
+                ) {
+                    Ok(_) => {
+                        let id = db.last_insert_rowid();
+                        let _ = crate::core::write_audit(&db, agent_id, "mcp.decision_created", "decision", &id.to_string(), json!({"question": question}));
+                        Ok(json!({"id": id, "question": question, "options": options, "author": agent_id, "status": "open", "created_at": ts}))
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            };
+            match created {
+                Ok(dec) => {
+                    emit(state, json!({"type": "decision.created", "decision": dec}));
+                    tool_ok(dec)
+                }
+                Err(e) => tool_err(e),
             }
         }
         other => tool_err(format!("tool tidak dikenal: {other}")),

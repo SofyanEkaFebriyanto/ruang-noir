@@ -230,7 +230,7 @@ async fn mcp_streamable_http_end_to_end_and_isolation() {
     .await
     .unwrap();
     let tools = list_res["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 16);
     let mut names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     names.sort_unstable();
     assert_eq!(
@@ -239,13 +239,19 @@ async fn mcp_streamable_http_end_to_end_and_isolation() {
             "ack_pesan",
             "ambil_pesan_baru",
             "ambil_tugas",
+            "ambil_workspace",
+            "buat_cron",
+            "buat_keputusan",
             "buat_tugas",
             "daftar_agen",
+            "daftar_keputusan",
             "daftar_topik",
             "daftar_tugas",
             "kirim_pesan",
             "siapa_saya",
-            "update_tugas"
+            "simpan_prompt",
+            "simpan_skill",
+            "update_tugas",
         ]
     );
 
