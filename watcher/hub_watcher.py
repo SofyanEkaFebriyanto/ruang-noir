@@ -134,16 +134,81 @@ def ack(message_ids, decision_since_id=None, config_path=CONFIG, state_path=STAT
     return 0
 
 
+
+def build_agent_ws_url(hub_url, token, last_message_id=0):
+    base = hub_url.rstrip("/")
+    if base.startswith("https://"):
+        base = "wss://" + base[len("https://"):]
+    elif base.startswith("http://"):
+        base = "ws://" + base[len("http://"):]
+    qs = urllib.parse.urlencode({"token": token, "last_message_id": int(last_message_id or 0)})
+    return f"{base}/agent/ws?{qs}"
+
+
+def listen(config_path=CONFIG, state_path=STATE, fallback_interval=15):
+    """Realtime listener via /agent/ws dengan fallback ke /agent/poll."""
+    with open(config_path) as f:
+        cfg = json.load(f)
+    try:
+        import asyncio
+        import websockets
+    except ImportError:
+        sys.stderr.write("websockets tidak terpasang, fallback ke polling /agent/poll\n")
+        while True:
+            try:
+                run(config_path=config_path, state_path=state_path)
+            except Exception as exc:
+                sys.stderr.write(f"poll error: {exc}\n")
+            time.sleep(fallback_interval)
+
+    async def _loop():
+        while True:
+            prev_state = load_json(state_path, {})
+            last_id = int(prev_state.get("last_message_id", 0) or 0)
+            url = build_agent_ws_url(cfg["hub_url"], cfg["token"], last_id)
+            try:
+                async with websockets.connect(url) as ws:
+                    async for raw in ws:
+                        print(raw, flush=True)
+                        try:
+                            evt = json.loads(raw)
+                            msg = evt.get("message") or {}
+                            if isinstance(msg.get("id"), int) and msg["id"] > last_id:
+                                last_id = msg["id"]
+                                prev_state["last_message_id"] = last_id
+                                prev_state["last_ws_at"] = int(time.time())
+                                save_state(state_path, prev_state)
+                        except ValueError:
+                            pass
+            except Exception as exc:
+                sys.stderr.write(f"agent/ws disconnected: {exc}; fallback poll\n")
+                try:
+                    run(config_path=config_path, state_path=state_path)
+                except Exception as p_exc:
+                    sys.stderr.write(f"poll error: {p_exc}\n")
+                await asyncio.sleep(min(fallback_interval, 5))
+
+    try:
+        asyncio.run(_loop())
+    except KeyboardInterrupt:
+        return 0
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Watcher hub Ruang Noir")
     sub = parser.add_subparsers(dest="command")
     ack_parser = sub.add_parser("ack", help="tandai pesan selesai diproses")
     ack_parser.add_argument("--message-ids", default="", help="daftar id pisah koma")
     ack_parser.add_argument("--decision-since-id", type=int, default=None)
+    listen_parser = sub.add_parser("listen", help="dengarkan /agent/ws secara realtime (fallback poll)")
+    listen_parser.add_argument("--interval", type=int, default=15, help="interval fallback poll (detik)")
     args = parser.parse_args(argv)
     if args.command == "ack":
         ids = [int(x) for x in args.message_ids.split(",") if x.strip()]
         return ack(ids, decision_since_id=args.decision_since_id)
+    if args.command == "listen":
+        return listen(fallback_interval=args.interval)
     return run()
 
 
