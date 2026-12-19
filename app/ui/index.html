@@ -2432,7 +2432,7 @@ if ($("backupBtn")) {
         if (pass.length < 12) { toast("Kata sandi minimal 12 karakter"); return; }
         try {
           const payload = JSON.stringify({ agents: STATE.agents, skills: STATE.skills, prompts: STATE.prompts, crons: STATE.crons });
-          await inv("seal_backup_file", { password: pass, payload, path: "ruang-noir.rnb1" });
+          await inv("seal_backup_file", { path: "ruang-noir-state.json", outPath: "ruang-noir.rnb1", passphrase: pass });
           toast("Backup RNB1 tersimpan di ruang-noir.rnb1");
         } catch(e) { toast("Gagal backup: " + (e.message || e)); }
       });
@@ -2447,7 +2447,7 @@ if ($("restoreBtn")) {
       "Pulihkan", async () => {
         const pass = ($("rsPass")?.value || "").trim();
         try {
-          const raw = await inv("open_backup_file", { password: pass, path: "ruang-noir.rnb1" });
+          const raw = await inv("open_backup_file", { path: "ruang-noir.rnb1", outPath: "ruang-noir-restored.json", passphrase: pass });
           const data = typeof raw === "string" ? JSON.parse(raw) : raw;
           if (data.skills) STATE.skills = data.skills;
           if (data.prompts) STATE.prompts = data.prompts;
@@ -2554,6 +2554,117 @@ if ($("hubAdminOpenBtn")) {
     }
   };
 }
+
+// Decision cards state & choose UI (POST /decisions/{id}/choose)
+STATE.decisions = Array.isArray(STATE.decisions) ? STATE.decisions : [];
+function renderDecisionCards(){
+  const host = $("view-ruang");
+  if (!host) return;
+  let bar = $("hubDecisionBar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "hubDecisionBar";
+    bar.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:8px 16px 0";
+    const stream = $("roomStream");
+    if (stream && stream.parentNode) stream.parentNode.insertBefore(bar, stream);
+  }
+  const open = STATE.decisions.filter(d => d && d.status !== "resolved" && d.status !== "chosen");
+  if (!open.length) { bar.innerHTML = ""; bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = open.map(d => {
+    const opts = Array.isArray(d.options) ? d.options : [];
+    const btns = opts.map(o => `<button type="button" class="btn-sm" data-dec-id="${esc(d.id)}" data-dec-choice="${esc(o)}">${esc(o)}</button>`).join(" ");
+    return `<div class="card" style="padding:10px 12px"><div style="font-weight:700;margin-bottom:6px">${esc(d.question || d.title || ("Keputusan #" + d.id))}</div><div style="display:flex;gap:6px;flex-wrap:wrap">${btns}</div></div>`;
+  }).join("");
+  bar.querySelectorAll("[data-dec-id]").forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.decId;
+      const choice = btn.dataset.decChoice;
+      try {
+        await hubApi("/decisions/" + encodeURIComponent(id) + "/choose", { method:"POST", body: JSON.stringify({ choice }) });
+        STATE.decisions = STATE.decisions.map(d => String(d.id) === String(id) ? { ...d, status: "resolved", choice } : d);
+        renderDecisionCards();
+        toast("Keputusan dipilih: " + choice);
+      } catch(e) { toast("Gagal memilih keputusan: " + e.message); }
+    };
+  });
+}
+
+// Wrap WebSocket handler to also capture decision events
+const __origConnectHubWs = connectHubWs;
+connectHubWs = function(){
+  __origConnectHubWs();
+  if (__ws && !__ws.__rnDecBound) {
+    __ws.__rnDecBound = true;
+    const prev = __ws.onmessage;
+    __ws.onmessage = (ev) => {
+      if (prev) prev(ev);
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === "decision.created" || d.type === "decision.updated" || d.type === "decision.chosen") {
+          const dec = d.decision || d;
+          if (dec && dec.id != null) {
+            const ix = STATE.decisions.findIndex(x => String(x.id) === String(dec.id));
+            if (ix >= 0) STATE.decisions[ix] = { ...STATE.decisions[ix], ...dec };
+            else STATE.decisions.push(dec);
+            renderDecisionCards();
+          }
+        }
+      } catch(_) {}
+    };
+  }
+};
+
+// Expose all remaining Tauri desktop bridge commands safely
+window.rnBridge = {
+  openPanel: (agent) => tauriInvoke()?.("open_panel", { agent }),
+  closePanels: () => tauriInvoke()?.("close_panels"),
+  reloadPanel: (agent) => tauriInvoke()?.("reload_panel", { agent }),
+  setAgents: (agents) => tauriInvoke()?.("set_agents", { agents }),
+  getAgents: () => tauriInvoke()?.("get_agents"),
+  probePanel: (agent) => tauriInvoke()?.("probe_panel", { agent }),
+  checkQuota: (agent) => tauriInvoke()?.("check_quota", { agent }),
+  checkTasks: (agent) => tauriInvoke()?.("check_tasks", { agent }),
+  readChat: (agent) => tauriInvoke()?.("read_chat", { agent }),
+  processAlertStep: (agent, step) => tauriInvoke()?.("process_alert_step", { agent, step }),
+  recordQuota: (agent, remaining) => tauriInvoke()?.("record_quota", { agent, remaining }),
+  bestAgent: (exclude) => tauriInvoke()?.("best_agent", { exclude: exclude || null }),
+};
+
+// Add Desktop Bridge card in Pengaturan when running inside Tauri desktop
+(function mountDesktopBridgeCard(){
+  const stack = document.querySelector("#view-pengaturan .settings-stack");
+  if (!stack || $("rnDesktopBridgeCard")) return;
+  const card = document.createElement("div");
+  card.id = "rnDesktopBridgeCard";
+  card.className = "card";
+  card.innerHTML = `<div class="setting-row" style="flex-wrap:wrap;gap:8px">
+    <div><h3>Panel & Bridge Desktop</h3><p>Kontrol panel Tauri Linux, cek quota, dan pilih agent terbaik.</p></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn-sm" type="button" id="brOpenPanelBtn">Buka Panel</button>
+      <button class="btn-sm" type="button" id="brClosePanelsBtn">Tutup Panel</button>
+      <button class="btn-sm" type="button" id="brReloadPanelBtn">Reload Panel</button>
+      <button class="btn-sm" type="button" id="brProbeBtn">Probe</button>
+      <button class="btn-sm" type="button" id="brQuotaBtn">Cek Quota</button>
+      <button class="btn-sm" type="button" id="brBestBtn">Best Agent</button>
+      <button class="btn-sm" type="button" id="brAgentsBtn">Daftar Agent</button>
+    </div>
+  </div>`;
+  stack.appendChild(card);
+  const runBr = async (label, fn) => {
+    if (!tauriInvoke()) { toast("Tersedia di app desktop Linux"); return; }
+    try { const r = await fn(); toast(label + ": " + (typeof r === "string" ? r : JSON.stringify(r)).slice(0, 120)); }
+    catch(e) { toast(label + " gagal: " + (e.message || e)); }
+  };
+  const act = () => STATE.activeAgent || "rakit";
+  $("brOpenPanelBtn").onclick = () => runBr("Buka Panel", () => window.rnBridge.openPanel(act()));
+  $("brClosePanelsBtn").onclick = () => runBr("Tutup Panel", () => window.rnBridge.closePanels());
+  $("brReloadPanelBtn").onclick = () => runBr("Reload Panel", () => window.rnBridge.reloadPanel(act()));
+  $("brProbeBtn").onclick = () => runBr("Probe", () => window.rnBridge.probePanel(act()));
+  $("brQuotaBtn").onclick = () => runBr("Cek Quota", () => window.rnBridge.checkQuota(act()));
+  $("brBestBtn").onclick = () => runBr("Best Agent", () => window.rnBridge.bestAgent(null));
+  $("brAgentsBtn").onclick = () => runBr("Agents", () => window.rnBridge.getAgents());
+})();
 
 // Auto-sync on startup when credentials exist
 if (hasHub()) syncFromHub();
