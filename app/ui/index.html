@@ -640,6 +640,7 @@
   .pairing-err{color:var(--danger);font-size:12.5px;min-height:18px}
 
 </style>
+<link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
 
@@ -2669,6 +2670,9 @@ window.rnBridge = {
 // Auto-sync on startup when credentials exist
 if (hasHub()) syncFromHub();
 
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 </script>
 <div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
   <div class="lightbox-scrim" data-lb-close="1"></div>

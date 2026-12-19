@@ -235,6 +235,7 @@ fn cron_runner_executes_due_once_per_minute_and_skips_disabled() {
         cfg,
         events,
         mcp_sessions: mcp::new_session_store(),
+        group_stops: ruang_noir_hub::group::StopRegistry::default(),
     };
 
     let ts: i64 = 1_797_584_400; // 2026-12-18 09:00:00 UTC
