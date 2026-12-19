@@ -1067,6 +1067,17 @@
 </dialog>
 
 
+<div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
+  <div class="lightbox-scrim" data-lb-close="1"></div>
+  <div class="lightbox-card">
+    <div class="lightbox-head">
+      <span id="lbTitle" class="lightbox-title">Gambar</span>
+      <button type="button" id="lbDownloadBtn" class="lightbox-act">Unduh penuh</button>
+      <button type="button" id="lbCloseBtn" class="lightbox-act" data-lb-close="1" aria-label="Tutup pratinjau">Tutup</button>
+    </div>
+    <div class="lightbox-body"><img id="lbImg" alt=""></div>
+  </div>
+</div>
 <script>
 
 const STATE = {
@@ -2819,16 +2830,5 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 </script>
-<div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
-  <div class="lightbox-scrim" data-lb-close="1"></div>
-  <div class="lightbox-card">
-    <div class="lightbox-head">
-      <span id="lbTitle" class="lightbox-title">Gambar</span>
-      <button type="button" id="lbDownloadBtn" class="lightbox-act">Unduh penuh</button>
-      <button type="button" id="lbCloseBtn" class="lightbox-act" data-lb-close="1" aria-label="Tutup pratinjau">Tutup</button>
-    </div>
-    <div class="lightbox-body"><img id="lbImg" alt=""></div>
-  </div>
-</div>
 </body>
 </html>
