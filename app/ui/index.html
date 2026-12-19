@@ -955,7 +955,10 @@
                   <h3>Koneksi Hub</h3>
                   <p>Atur URL Hub & token untuk sinkronisasi pesan, tugas, Skills, dan Cron.</p>
                 </div>
-                <button class="btn-sm" id="hubPairOpenBtn" type="button" style="height:40px">Atur Hub</button>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn-sm" id="hubAdminOpenBtn" type="button" style="height:40px">Admin & Audit</button>
+                  <button class="btn-sm" id="hubPairOpenBtn" type="button" style="height:40px">Atur Hub</button>
+                </div>
               </div>
             </div>
 
@@ -1930,108 +1933,477 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lb.hidd
 /* === REAL HUB API WIRING (gracefully falls back to local UI state when offline/unpaired) === */
 const HUB_STORE_KEY = "rn_store";
 function loadHubStore(){
-  try { return JSON.parse(localStorage.getItem(HUB_STORE_KEY) || "null") || { hub: "", token: "" }; }
-  catch(_) { return { hub: "", token: "" }; }
+  try { return JSON.parse(localStorage.getItem(HUB_STORE_KEY) || "{}"); } catch(_) { return {}; }
 }
 function saveHubStore(s){
   try { localStorage.setItem(HUB_STORE_KEY, JSON.stringify(s)); } catch(_) {}
 }
 const hubStore = loadHubStore();
+const hasHub = () => !!(hubStore.hub && hubStore.token);
+const hubBase = () => (hubStore.hub || "").replace(/\/$/, "");
+const tauriInvoke = () => (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) || (window.__TAURI__ && window.__TAURI__.invoke) || null;
+
 async function hubApi(path, opts = {}){
-  if (!hubStore.hub || !hubStore.token) throw new Error("Hub belum terhubung");
-  const res = await fetch(hubStore.hub.replace(/\/$/, "") + path, {
-    ...opts,
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + hubStore.token, ...(opts.headers || {}) }
-  });
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  return res.json();
+  if (!hasHub()) throw new Error("Hub belum terhubung");
+  const headers = { "Authorization": "Bearer " + hubStore.token, ...(opts.headers || {}) };
+  if (!(opts.body instanceof FormData) && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(hubBase() + path, { ...opts, headers });
+  if (!res.ok) {
+    let msg = "HTTP " + res.status;
+    try { const j = await res.json(); if (j.error) msg = j.error; } catch(_) {}
+    throw new Error(msg);
+  }
+  const ct = res.headers.get("content-type") || "";
+  return ct.includes("application/json") ? res.json() : res.text();
 }
+
+function mapHubMsg(m){
+  const att = m.attachment_id ? {
+    id: m.attachment_id,
+    name: m.attachment_filename || ("file-" + m.attachment_id),
+    size: m.attachment_size || 0,
+    kind: (m.attachment_mime || "").startsWith("image/") ? "image" : "file",
+    src: (m.attachment_mime || "").startsWith("image/") ? (hubBase() + "/attachments/" + m.attachment_id) : undefined
+  } : undefined;
+  return {
+    id: m.id,
+    room: m.room || "tim",
+    author: m.author || "owner",
+    body: m.body || "",
+    recipients: m.recipients || [],
+    reply_to: m.reply_to || null,
+    time: m.created_at ? new Date(m.created_at * 1000).toTimeString().slice(0, 5) : "",
+    attachment: att
+  };
+}
+
+function mapHubAccountsToAgents(accounts){
+  if (!Array.isArray(accounts) || !accounts.length) return;
+  STATE.workspaceAccounts = accounts;
+  accounts.forEach(a => {
+    const key = String(a.label || "").toLowerCase();
+    const match = STATE.agents.find(x => x.id === key || x.name.toLowerCase() === key);
+    const left = a.quota_limit > 0 ? Math.max(0, Math.min(100, Math.round(((a.quota_limit - a.quota_used) / a.quota_limit) * 100))) : 100;
+    if (match) {
+      match.quotaLeft = left;
+      if (a.status === "offline" || a.status === "paused") match.status = "idle";
+      else if (a.status === "active" || a.status === "working") match.status = "working";
+    }
+  });
+}
+
 async function syncFromHub(){
-  if (!hubStore.hub || !hubStore.token) return;
+  if (!hasHub()) return;
   try {
-    const [msgs, tasks, ws] = await Promise.all([
+    const [msgs, tasks, ws, roomsRes] = await Promise.all([
       hubApi("/messages?since_id=0&limit=100").catch(() => null),
       hubApi("/tasks").catch(() => null),
       hubApi("/workspace/snapshot").catch(() => null),
+      hubApi("/rooms").catch(() => null),
     ]);
-    if (msgs && Array.isArray(msgs.messages) && msgs.messages.length){
-      STATE.messages = msgs.messages.map(m => ({
-        id: m.id, room: m.room || "tim", author: m.author || "owner",
-        body: m.body || "", recipients: m.recipients || [], reply_to: m.reply_to || null,
-        time: m.created_at ? new Date(m.created_at * 1000).toTimeString().slice(0,5) : "",
-        attachment: m.attachment_id ? { name: m.attachment_filename || ("file-" + m.attachment_id), size: m.attachment_size || 0, kind: (m.attachment_mime || "").startsWith("image/") ? "image" : "file", id: m.attachment_id } : undefined
-      }));
+    if (roomsRes && Array.isArray(roomsRes.rooms) && roomsRes.rooms.length) {
+      STATE.hubRooms = roomsRes.rooms;
+    }
+    if (msgs && Array.isArray(msgs.messages)){
+      STATE.messages = msgs.messages.map(mapHubMsg);
       renderRoomStream();
     }
-    if (tasks && Array.isArray(tasks.tasks) && tasks.tasks.length){
+    if (tasks && Array.isArray(tasks.tasks)){
       STATE.tasks = tasks.tasks.map(t => ({
-        code: t.code, title: t.title, assignee: t.assignee, scope: t.scope || "Umum",
-        status: t.status, updated: "", deadline: t.deadline || "Tanpa deadline",
-        detail: t.detail || "", history: []
+        id: t.id,
+        code: t.code || ("TK-" + t.id),
+        title: t.title,
+        assignee: t.assignee || "rakit",
+        scope: t.scope || "Umum",
+        status: t.status || "baru",
+        updated: t.updated_at ? new Date(t.updated_at * 1000).toTimeString().slice(0,5) : "",
+        deadline: t.deadline || "Tanpa deadline",
+        detail: t.detail || t.description || "",
+        history: Array.isArray(t.history) ? t.history : []
       }));
       renderBoard(); renderPulse();
     }
     if (ws){
-      if (Array.isArray(ws.skills) && ws.skills.length) STATE.skills = ws.skills.map(s => ({ name: s.name, desc: s.description || "", tag: "SKILL.md" }));
-      if (Array.isArray(ws.prompts) && ws.prompts.length) STATE.prompts = ws.prompts.map(p => ({ title: p.label, text: p.text }));
-      if (Array.isArray(ws.crons) && ws.crons.length) STATE.crons = ws.crons.map(c => ({ agent: "noir", name: c.name, schedule: c.expr, active: !!c.enabled }));
-      renderSkills(); renderQuickPrompts(); renderCron(); renderPulse();
+      if (Array.isArray(ws.skills)) STATE.skills = ws.skills.map(s => ({ id: s.id, name: s.name, desc: s.description || "", content: s.content || "", tag: "SKILL.md" }));
+      if (Array.isArray(ws.prompts)) STATE.prompts = ws.prompts.map(p => ({ id: p.id, title: p.label, text: p.text }));
+      if (Array.isArray(ws.crons)) STATE.crons = ws.crons.map(c => ({ id: c.id, agent: "noir", name: c.name, schedule: c.expr, prompt: c.prompt || "", active: !!c.enabled }));
+      if (Array.isArray(ws.accounts)) mapHubAccountsToAgents(ws.accounts);
+      renderSkills(); renderQuickPrompts(); renderCron(); renderAccounts(); renderPulse();
     }
     connectHubWs();
   } catch (e) {
     console.warn("Hub sync:", e);
   }
 }
+
 let __ws = null;
+function maybeWakeDesktopAgents(msg){
+  const inv = tauriInvoke();
+  if (!inv || !STATE.autoWake || !msg) return;
+  const author = String(msg.author || "").toLowerCase();
+  const targets = Array.isArray(msg.recipients) && msg.recipients.length ? msg.recipients : [];
+  targets.forEach(t => {
+    const id = String(t || "").toLowerCase();
+    if (!id || id === "owner" || id === "all" || id === "semua" || id === author) return;
+    inv("wake_agent", { agentId: id, reason: msg.body || "ws_message" }).catch(() => {});
+  });
+}
+
 function connectHubWs(){
-  if (!hubStore.hub || !hubStore.token || __ws) return;
+  if (!hasHub() || __ws) return;
   try {
-    const wsUrl = hubStore.hub.replace(/^http/, "ws").replace(/\/$/, "") + "/ws?token=" + encodeURIComponent(hubStore.token);
+    const wsUrl = hubBase().replace(/^http/, "ws") + "/ws?token=" + encodeURIComponent(hubStore.token);
     __ws = new WebSocket(wsUrl);
     __ws.onmessage = (ev) => {
       try {
         const d = JSON.parse(ev.data);
         if (d.type === "message" && d.message){
-          const m = d.message;
+          const m = mapHubMsg(d.message);
           if (!STATE.messages.some(x => x.id === m.id)){
-            STATE.messages.push({ id: m.id, room: m.room || "tim", author: m.author || "owner", body: m.body || "", recipients: m.recipients || [], reply_to: m.reply_to || null, time: new Date().toTimeString().slice(0,5) });
+            STATE.messages.push(m);
             renderRoomStream();
+            maybeWakeDesktopAgents(m);
           }
+        } else if (d.type === "task" || d.type === "task_updated") {
+          hubApi("/tasks").then(r => {
+            if (r && Array.isArray(r.tasks)) {
+              STATE.tasks = r.tasks.map(t => ({
+                id: t.id, code: t.code || ("TK-" + t.id), title: t.title,
+                assignee: t.assignee || "rakit", scope: t.scope || "Umum",
+                status: t.status || "baru", updated: "", deadline: t.deadline || "Tanpa deadline",
+                detail: t.detail || t.description || "", history: []
+              }));
+              renderBoard(); renderPulse();
+            }
+          }).catch(() => {});
+        } else if (d.type === "status" && d.agent_id) {
+          const a = STATE.agents.find(x => x.id === String(d.agent_id).toLowerCase());
+          if (a && d.status) { a.status = d.status; renderAccounts(); renderPulse(); }
         }
       } catch(_) {}
     };
     __ws.onclose = () => { __ws = null; };
   } catch(_) {}
 }
-// Override sendRoomMsg to also POST to Hub when connected
+
+// Wire sending room messages to Hub
 const __origSendRoom = sendRoomMsg;
 sendRoomMsg = function(){
   const body = $("roomInput").value.trim();
   const room = STATE.room || "tim";
   const reply_to = STATE.replyTo;
   __origSendRoom();
-  if (body && hubStore.hub && hubStore.token){
-    hubApi("/messages", { method: "POST", body: JSON.stringify({ body, room, reply_to }) }).catch(e => toast("Gagal kirim ke Hub: " + e.message));
+  if (body && hasHub()){
+    hubApi("/messages", { method: "POST", body: JSON.stringify({ body, room, reply_to }) })
+      .catch(e => toast("Gagal kirim ke Hub: " + e.message));
   }
 };
 if ($("roomSendBtn")) $("roomSendBtn").onclick = sendRoomMsg;
 
-// Show pairing dialog from Settings or status pill if unpaired
+// Wire PR #6 file tray multipart upload to POST /attachments
+const __origStageFile = stageFile;
+let __lastRawFile = null;
+stageFile = function(file){
+  __lastRawFile = file || null;
+  return __origStageFile(file);
+};
+
+const __origSendStagedAtt = sendStagedAtt;
+sendStagedAtt = async function(){
+  if (!stagedAtt) return;
+  if (!hasHub() || !__lastRawFile) return __origSendStagedAtt();
+  const att = stagedAtt;
+  const raw = __lastRawFile;
+  setFileState("progress");
+  $("uploadBar").style.width = "25%";
+  $("uploadLabel").textContent = "Mengunggah " + att.name + "...";
+  try {
+    const fd = new FormData();
+    fd.append("file", raw, raw.name || att.name);
+    const up = await hubApi("/attachments", { method: "POST", body: fd });
+    $("uploadBar").style.width = "80%";
+    const attId = up.id || up.attachment_id;
+    await hubApi("/messages", {
+      method: "POST",
+      body: JSON.stringify({
+        body: "Mengirim lampiran: " + att.name,
+        room: STATE.room || "tim",
+        attachment_id: attId || null
+      })
+    });
+    $("uploadBar").style.width = "100%";
+    __lastRawFile = null;
+    stagedAtt = null;
+    setFileState("clean");
+    toast("Lampiran terkirim ke Hub");
+    syncFromHub();
+  } catch (e) {
+    setFileState("error");
+    $("attErrorText").textContent = "Upload gagal: " + e.message;
+    $("attRetryBtn").hidden = false;
+  }
+};
+if ($("fileSendBtn")) $("fileSendBtn").onclick = sendStagedAtt;
+if ($("attRetryBtn")) $("attRetryBtn").onclick = sendStagedAtt;
+
+// Wire Skills & Prompts CRUD (Hub-backed)
+const __origRenderSkills = renderSkills;
+renderSkills = function(){
+  __origRenderSkills();
+  const sg = $("skillsGrid");
+  if (sg && !$("hubSkillAddBtn")) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px";
+    bar.innerHTML = `<button class="btn-sm" id="hubSkillAddBtn" type="button">+ Skill</button><button class="btn-sm" id="hubPromptAddBtn" type="button">+ Prompt</button>`;
+    sg.parentNode.insertBefore(bar, sg);
+    $("hubSkillAddBtn").onclick = () => {
+      openModal("Tambah Skill", "Simpan skill baru ke Hub workspace.",
+        `<label for="nsName">Nama Skill</label><input id="nsName" placeholder="misal: deploy-vps">
+         <label for="nsDesc">Deskripsi</label><input id="nsDesc" placeholder="Ringkasan singkat skill">`,
+        "Simpan", async () => {
+          const name = $("nsName").value.trim();
+          const description = $("nsDesc").value.trim();
+          if (!name) return;
+          if (hasHub()) {
+            try { await hubApi("/workspace/skills", { method:"POST", body: JSON.stringify({ name, description, content:"" }) }); toast("Skill disimpan ke Hub"); syncFromHub(); }
+            catch(e){ toast("Gagal: " + e.message); }
+          } else {
+            STATE.skills.push({ name, desc: description, tag:"SKILL.md" }); renderSkills();
+          }
+        });
+    };
+    $("hubPromptAddBtn").onclick = () => {
+      openModal("Tambah Prompt", "Simpan prompt cepat baru ke Hub workspace.",
+        `<label for="npLabel">Label</label><input id="npLabel" placeholder="misal: Audit PR">
+         <label for="npText">Isi Prompt</label><input id="npText" placeholder="Tolong cek perubahan terbaru...">`,
+        "Simpan", async () => {
+          const label = $("npLabel").value.trim();
+          const text = $("npText").value.trim();
+          if (!label || !text) return;
+          if (hasHub()) {
+            try { await hubApi("/workspace/prompts", { method:"POST", body: JSON.stringify({ label, text }) }); toast("Prompt disimpan ke Hub"); syncFromHub(); }
+            catch(e){ toast("Gagal: " + e.message); }
+          } else {
+            STATE.prompts.push({ title: label, text }); renderSkills(); renderQuickPrompts();
+          }
+        });
+    };
+  }
+  // Attach delete buttons for Hub-synced skills
+  if (sg && hasHub()) {
+    sg.querySelectorAll(".card").forEach((card, i) => {
+      const s = STATE.skills[i];
+      if (!s || !s.id || card.querySelector("[data-delskill]")) return;
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn-sm"; btn.textContent = "Hapus";
+      btn.dataset.delskill = s.id;
+      btn.style.marginTop = "8px";
+      btn.onclick = async () => {
+        try { await hubApi("/workspace/skills/" + s.id, { method:"DELETE" }); toast("Skill dihapus"); syncFromHub(); }
+        catch(e){ toast("Gagal hapus: " + e.message); }
+      };
+      card.appendChild(btn);
+    });
+  }
+  const pg = $("promptsGrid");
+  if (pg && hasHub()) {
+    pg.querySelectorAll(".card").forEach((card, i) => {
+      const p = STATE.prompts[i];
+      if (!p || !p.id || card.querySelector("[data-delprompt]")) return;
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn-sm"; btn.textContent = "Hapus";
+      btn.dataset.delprompt = p.id;
+      btn.style.marginLeft = "6px";
+      btn.onclick = async () => {
+        try { await hubApi("/workspace/prompts/" + p.id, { method:"DELETE" }); toast("Prompt dihapus"); syncFromHub(); }
+        catch(e){ toast("Gagal hapus: " + e.message); }
+      };
+      const row = card.querySelector("div");
+      if (row) row.appendChild(btn); else card.appendChild(btn);
+    });
+  }
+};
+
+// Wire Cron CRUD + Toggle (Hub-backed)
+const __origRenderCron = renderCron;
+renderCron = function(){
+  __origRenderCron();
+  const cg = $("cronGrid");
+  if (cg && !$("hubCronAddBtn")) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:8px;margin-bottom:10px";
+    bar.innerHTML = `<button class="btn-sm" id="hubCronAddBtn" type="button">+ Jadwal Cron</button>`;
+    cg.parentNode.insertBefore(bar, cg);
+    $("hubCronAddBtn").onclick = () => {
+      openModal("Tambah Jadwal Cron", "Jadwal UTC 5-field dijalankan otomatis oleh Hub setiap 30 detik.",
+        `<label for="ncName">Nama</label><input id="ncName" placeholder="misal: Ringkasan pagi">
+         <label for="ncExpr">Ekspresi Cron (UTC)</label><input id="ncExpr" value="0 2 * * *">
+         <label for="ncPrompt">Prompt</label><input id="ncPrompt" placeholder="Buat ringkasan status tim">`,
+        "Simpan", async () => {
+          const name = $("ncName").value.trim();
+          const expr = $("ncExpr").value.trim();
+          const prompt = $("ncPrompt").value.trim();
+          if (!name || !expr || !prompt) return;
+          if (hasHub()) {
+            try { await hubApi("/workspace/crons", { method:"POST", body: JSON.stringify({ name, expr, prompt }) }); toast("Cron disimpan ke Hub"); syncFromHub(); }
+            catch(e){ toast("Gagal: " + e.message); }
+          } else {
+            STATE.crons.push({ agent:"noir", name, schedule:expr, prompt, active:true }); renderCron();
+          }
+        });
+    };
+  }
+  if (cg && hasHub()) {
+    cg.querySelectorAll("[data-tcron]").forEach(btn => {
+      const i = Number(btn.dataset.tcron);
+      const c = STATE.crons[i];
+      if (!c || !c.id) return;
+      btn.onclick = async () => {
+        try { await hubApi("/workspace/crons/" + c.id + "/toggle", { method:"POST", body: JSON.stringify({ enabled: !c.active }) }); syncFromHub(); }
+        catch(e){ toast("Gagal toggle cron: " + e.message); }
+      };
+    });
+    cg.querySelectorAll(".card").forEach((card, i) => {
+      const c = STATE.crons[i];
+      if (!c || !c.id || card.querySelector("[data-delcron]")) return;
+      const row = card.querySelector(".setting-row");
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "btn-sm"; del.textContent = "Hapus";
+      del.dataset.delcron = c.id;
+      del.onclick = async () => {
+        try { await hubApi("/workspace/crons/" + c.id, { method:"DELETE" }); toast("Cron dihapus"); syncFromHub(); }
+        catch(e){ toast("Gagal hapus: " + e.message); }
+      };
+      if (row) row.appendChild(del);
+    });
+  }
+};
+
+// Wire Tasks Approve / Reject / Create to Hub
+const __origRenderBoard = renderBoard;
+renderBoard = function(){
+  __origRenderBoard();
+  const sub = $("boardCountSub");
+  if (sub && !$("hubTaskAddBtn")) {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.id = "hubTaskAddBtn"; btn.className = "btn-sm"; btn.textContent = "+ Tugas";
+    btn.style.marginLeft = "10px";
+    sub.parentNode.appendChild(btn);
+    btn.onclick = () => {
+      openModal("Buat Tugas Baru", "Tambahkan tugas baru ke Hub.",
+        `<label for="ntTitle">Judul</label><input id="ntTitle" placeholder="misal: Cek build Android">
+         <label for="ntAssignee">Assignee</label><input id="ntAssignee" value="rakit">
+         <label for="ntScope">Scope</label><input id="ntScope" value="Umum">`,
+        "Buat Tugas", async () => {
+          const title = $("ntTitle").value.trim();
+          const assignee = $("ntAssignee").value.trim() || "rakit";
+          const scope = $("ntScope").value.trim() || "Umum";
+          if (!title) return;
+          if (hasHub()) {
+            try { await hubApi("/tasks", { method:"POST", body: JSON.stringify({ title, assignee, scope }) }); toast("Tugas dibuat di Hub"); syncFromHub(); }
+            catch(e){ toast("Gagal buat tugas: " + e.message); }
+          } else {
+            toast("Hub belum terhubung");
+          }
+        });
+    };
+  }
+  const t = STATE.tasks.find(x => x.code === STATE.selectedTask);
+  const det = $("taskDetail");
+  if (t && t.id && det && hasHub() && !det.querySelector("[data-hub-approve]")) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:8px;margin-top:12px";
+    const ap = document.createElement("button");
+    ap.type = "button"; ap.className = "btn-sm"; ap.textContent = "Setujui (Hub)"; ap.dataset.hubApprove = "1";
+    ap.onclick = async () => {
+      try { await hubApi("/tasks/" + encodeURIComponent(t.id) + "/approve", { method:"POST", body: JSON.stringify({ note: "Approved via v5 UI" }) }); toast("Tugas disetujui"); syncFromHub(); }
+      catch(e){ toast("Gagal setujui: " + e.message); }
+    };
+    const rj = document.createElement("button");
+    rj.type = "button"; rj.className = "btn-sm"; rj.textContent = "Tolak (Hub)"; rj.dataset.hubReject = "1";
+    rj.onclick = () => {
+      openModal("Tolak Tugas", "Masukkan alasan penolakan tugas " + t.code,
+        `<label for="rjReason">Alasan</label><input id="rjReason" placeholder="Perlu revisi">`,
+        "Tolak", async () => {
+          const reason = $("rjReason").value.trim() || "Ditolak owner";
+          try { await hubApi("/tasks/" + encodeURIComponent(t.id) + "/reject", { method:"POST", body: JSON.stringify({ reason }) }); toast("Tugas ditolak"); syncFromHub(); }
+          catch(e){ toast("Gagal tolak: " + e.message); }
+        });
+    };
+    bar.appendChild(ap); bar.appendChild(rj);
+    det.appendChild(bar);
+  }
+};
+
+// Pairing + Token Modal
 $("hubPairOpenBtn")?.addEventListener("click", () => {
-  openModal("Hubungkan ke Hub", "Masukkan URL Hub dan kode pairing (atau token admin).",
+  openModal("Hubungkan ke Hub", "Masukkan URL Hub dan token, atau tukar kode pairing.",
     `<label for="hpUrl">URL Hub</label><input id="hpUrl" value="${esc(hubStore.hub || "http://127.0.0.1:8097")}">
-     <label for="hpTok">Token / Bearer</label><input id="hpTok" type="password" value="${esc(hubStore.token || "")}" placeholder="Token owner atau admin">`,
+     <label for="hpTok">Token / Bearer</label><input id="hpTok" type="password" value="${esc(hubStore.token || "")}" placeholder="Token owner atau admin">
+     <label for="hpCode">Kode Pairing (opsional)</label><input id="hpCode" placeholder="Kosongkan jika sudah pakai token">`,
     "Simpan & sinkronkan",
-    () => {
-      hubStore.hub = $("hpUrl").value.trim();
-      hubStore.token = $("hpTok").value.trim();
+    async () => {
+      const url = $("hpUrl").value.trim().replace(/\/$/, "");
+      let tok = $("hpTok").value.trim();
+      const code = $("hpCode").value.trim();
+      hubStore.hub = url;
+      if (code) {
+        try {
+          const res = await fetch(url + "/pairing/redeem", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ code }) });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const j = await res.json();
+          if (j.token) tok = j.token;
+          toast("Pairing berhasil");
+        } catch(e) { toast("Pairing gagal: " + e.message); return; }
+      }
+      hubStore.token = tok;
       saveHubStore(hubStore);
       toast("Menyinkronkan ke Hub...");
       syncFromHub();
     });
 });
+
+// Hub Admin, Health, Pairing Code, Agents, and Audit Log Modal
+$("hubAdminOpenBtn")?.addEventListener("click", async () => {
+  if (!hasHub()) { toast("Hubungkan ke Hub dulu lewat Atur Hub"); return; }
+  try {
+    const [health, agentsRes, auditRes] = await Promise.all([
+      hubApi("/health").catch(e => "error: " + e.message),
+      hubApi("/admin/agents").catch(() => ({ agents: [] })),
+      hubApi("/audit").catch(() => ({ events: [] })),
+    ]);
+    const agents = agentsRes.agents || [];
+    const events = (auditRes.events || auditRes.audit || []).slice(0, 8);
+    const agentRows = agents.map(a => `<div class="setting-row" style="padding:6px 0"><span><b>${esc(a.agent_id || a.name)}</b> (${a.is_active ? "aktif" : "nonaktif"})</span><button type="button" class="btn-sm" data-rot="${esc(a.agent_id)}">Rotate Token</button></div>`).join("") || "<p>Tidak ada agent.</p>";
+    const auditRows = events.map(e => `<div class="mono" style="font-size:11px;padding:3px 0">${esc(e.action || e.event || "")} · ${esc(e.actor || "")}</div>`).join("") || "<p>Belum ada audit log.</p>";
+    openModal("Hub Admin & Audit", "Health: " + String(health),
+      `<div style="margin-bottom:8px"><button type="button" class="btn-sm" id="genPairCodeBtn">Buat Kode Pairing Baru</button> <span id="pairCodeOut" class="mono"></span></div>
+       <h4 style="margin:8px 0 4px">Agents</h4>${agentRows}
+       <h4 style="margin:10px 0 4px">Audit Terbaru</h4>${auditRows}`,
+      "Tutup", () => {});
+    setTimeout(() => {
+      $("genPairCodeBtn")?.addEventListener("click", async () => {
+        try {
+          const r = await hubApi("/pairing/codes", { method:"POST", body: JSON.stringify({ name: "device-" + Date.now() }) });
+          $("pairCodeOut").textContent = r.code || JSON.stringify(r);
+        } catch(e) { toast("Gagal buat kode: " + e.message); }
+      });
+      document.querySelectorAll("[data-rot]").forEach(b => b.onclick = async () => {
+        try {
+          const r = await hubApi("/admin/agents/" + encodeURIComponent(b.dataset.rot) + "/token", { method:"POST" });
+          toast("Token dirotasi: " + (r.token ? r.token.slice(0,10) + "..." : "OK"));
+        } catch(e) { toast("Gagal rotate: " + e.message); }
+      });
+    }, 50);
+  } catch (e) {
+    toast("Gagal buka Admin: " + e.message);
+  }
+});
+
 // Auto-sync on startup when credentials exist
-if (hubStore.hub && hubStore.token) syncFromHub();
+if (hasHub()) syncFromHub();
 
 </script>
 <div id="imgLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar" hidden>
