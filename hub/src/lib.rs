@@ -80,6 +80,7 @@ pub fn build_app(cfg: Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/workspace/accounts", post(workspace::upsert_account_handler))
         .route("/workspace/accounts/{id}", delete(workspace::delete_account_handler))
         .route("/ws", get(ws::ws_handler))
+        .route("/agent/ws", get(ws::agent_ws_handler))
         .route("/mcp", post(mcp::mcp_post).get(mcp::mcp_get).delete(mcp::mcp_delete))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state))
