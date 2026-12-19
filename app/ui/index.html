@@ -2667,6 +2667,151 @@ window.rnBridge = {
   $("brAgentsBtn").onclick = () => runBr("Agents", () => window.rnBridge.getAgents());
 })();
 
+// Wire PR #20 Hub endpoints to UI buttons (groups turn/stop, external agent ask, SKILL.md parse/compose, handoff)
+(function wirePr20Endpoints(){
+  // 1. Groups: Turn orchestrator (POST /groups/turn) + Stop (POST /groups/{id}/stop) + External Agent Ask (POST /workspace/agents/ask)
+  const gSend = $("groupSendBtn");
+  if (gSend && gSend.parentNode && !$("hubGroupStopBtn")) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px";
+    bar.innerHTML = `<button class="btn-sm" id="hubGroupTurnBtn" type="button">Susun Giliran (Hub)</button>
+      <button class="btn-sm" id="hubGroupStopBtn" type="button">Stop Grup</button>
+      <button class="btn-sm" id="hubAskExtBtn" type="button">Tanya Agent Eksternal</button>`;
+    gSend.parentNode.parentNode.insertBefore(bar, gSend.parentNode.nextSibling);
+
+    $("hubGroupTurnBtn").onclick = async () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      const g = (STATE.groups || []).find(x => x.id === STATE.activeGroup) || (STATE.groups || [])[0];
+      const q = ($("groupInput")?.value || "").trim() || "Tinjau jawaban terakhir.";
+      if (!g) { toast("Pilih grup dulu"); return; }
+      try {
+        const members = (g.members || []).map(m => [String(m).toLowerCase(), String(m)]);
+        const messages = [{ id: "q1", account_id: null, name: "Pemilik", text: q, to: [], seen_by: [], done: true }];
+        const res = await hubApi("/groups/turn", {
+          method: "POST",
+          body: JSON.stringify({
+            group: { name: g.name || "Grup", mode: g.mode || "serentak", messages },
+            member: (members[0] && members[0][0]) || "rakit",
+            question_id: "q1",
+            question: q,
+            names: members,
+            discuss: false
+          })
+        });
+        toast("Giliran tersusun (" + (res.text || "").length + " karakter)");
+      } catch(e) { toast("Gagal susun giliran: " + e.message); }
+    };
+
+    $("hubGroupStopBtn").onclick = async () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      const gid = STATE.activeGroup || "default";
+      try {
+        await hubApi("/groups/" + encodeURIComponent(gid) + "/stop", { method: "POST" });
+        toast("Sinyal stop dikirim ke grup " + gid);
+      } catch(e) { toast("Gagal stop grup: " + e.message); }
+    };
+
+    $("hubAskExtBtn").onclick = () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      openModal("Tanya Agent Eksternal", "Jalankan OpenAI-compatible API, Claude Code CLI, atau Codex CLI lewat Hub.",
+        `<label for="eaKind">Jenis</label>
+         <select id="eaKind"><option value="api">API (OpenAI-compatible)</option><option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option></select>
+         <label for="eaModel">Model (opsional)</label><input id="eaModel" placeholder="misal: gpt-4o-mini">
+         <label for="eaUrl">Base URL (untuk API)</label><input id="eaUrl" value="http://127.0.0.1:11434/v1">
+         <label for="eaKey">API Key (opsional)</label><input id="eaKey" type="password" placeholder="Kosongkan untuk CLI/Ollama">
+         <label for="eaText">Prompt</label><input id="eaText" placeholder="Tulis pertanyaan...">`,
+        "Kirim", async () => {
+          const text = ($("eaText")?.value || "").trim();
+          if (!text) return;
+          try {
+            const res = await hubApi("/workspace/agents/ask", {
+              method: "POST",
+              body: JSON.stringify({
+                agent: {
+                  kind: $("eaKind").value,
+                  model: ($("eaModel").value || "").trim(),
+                  base_url: ($("eaUrl").value || "").trim(),
+                  api_key: ($("eaKey").value || "").trim()
+                },
+                text
+              })
+            });
+            openModal("Jawaban Agent Eksternal", "Hasil dari " + $("eaKind").value, `<pre style="white-space:pre-wrap;font-size:12px">${esc(res.reply || "")}</pre>`, "Tutup", () => {});
+          } catch(e) { toast("Gagal panggil agent: " + e.message); }
+        });
+    };
+  }
+
+  // 2. Skills: Import SKILL.md (POST /workspace/skills/parse) & Compose (POST /workspace/skills/compose)
+  const sg = $("skillsGrid");
+  if (sg && sg.parentNode && !$("hubSkillParseBtn")) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px";
+    bar.innerHTML = `<button class="btn-sm" id="hubSkillParseBtn" type="button">Import SKILL.md</button>
+      <button class="btn-sm" id="hubSkillComposeBtn" type="button">Compose Skill + Pesan</button>`;
+    sg.parentNode.insertBefore(bar, sg);
+
+    $("hubSkillParseBtn").onclick = () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      openModal("Import SKILL.md", "Tempel isi SKILL.md dengan frontmatter --- name / description ---.",
+        `<label for="spRaw">Isi SKILL.md</label><textarea id="spRaw" rows="6" placeholder="---\nname: ringkas\ndescription: Ringkas teks\n---\n\nJawab singkat dan padat."></textarea>`,
+        "Parse & Simpan", async () => {
+          const text = $("spRaw").value;
+          try {
+            const parsed = await hubApi("/workspace/skills/parse", { method: "POST", body: JSON.stringify({ text }) });
+            await hubApi("/workspace/skills", { method: "POST", body: JSON.stringify({ name: parsed.name, description: parsed.description || "", content: parsed.content || "" }) });
+            toast("SKILL.md diimport: " + parsed.name);
+            syncFromHub();
+          } catch(e) { toast("Gagal parse SKILL.md: " + e.message); }
+        });
+    };
+
+    $("hubSkillComposeBtn").onclick = () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      const s = (STATE.skills || [])[0];
+      openModal("Compose Skill + Pesan", "Gabungkan isi skill di depan prompt lewat Hub.",
+        `<label for="scMsg">Pesan</label><input id="scMsg" placeholder="Tolong rangkum poin utama...">`,
+        "Compose ke Ruang", async () => {
+          const message = ($("scMsg")?.value || "").trim();
+          if (!message) return;
+          try {
+            const skill = s ? { name: s.name || "skill", description: s.desc || "", content: s.content || s.desc || "" } : null;
+            const res = await hubApi("/workspace/skills/compose", { method: "POST", body: JSON.stringify({ skill, message }) });
+            if ($("roomInput")) $("roomInput").value = res.text || message;
+            go("ruang");
+            toast("Prompt siap di Ruang tim");
+          } catch(e) { toast("Gagal compose: " + e.message); }
+        });
+    };
+  }
+
+  // 3. Chat Muse: Handoff "Lanjut di akun lain" (POST /workspace/handoff)
+  const cSend = $("chatSendBtn");
+  if (cSend && cSend.parentNode && !$("hubHandoffBtn")) {
+    const hBtn = document.createElement("button");
+    hBtn.type = "button";
+    hBtn.id = "hubHandoffBtn";
+    hBtn.className = "btn-sm";
+    hBtn.textContent = "Lanjut di akun lain";
+    hBtn.style.marginLeft = "6px";
+    cSend.parentNode.appendChild(hBtn);
+    hBtn.onclick = async () => {
+      if (!hasHub()) { toast("Hub belum terhubung"); return; }
+      const room = "chat-" + (STATE.activeAgent || "rakit");
+      const msgs = STATE.messages
+        .filter(m => m.room === room)
+        .map(m => [m.author === "sofyan" || m.author === "owner" ? "user" : "assistant", m.body || ""]);
+      if (!msgs.length) { toast("Belum ada pesan di chat ini"); return; }
+      try {
+        const res = await hubApi("/workspace/handoff", { method: "POST", body: JSON.stringify({ messages: msgs }) });
+        if ($("roomInput")) $("roomInput").value = res.text || "";
+        go("ruang");
+        toast("Ringkasan handoff siap di Ruang tim");
+      } catch(e) { toast("Gagal buat handoff: " + e.message); }
+    };
+  }
+})();
+
 // Auto-sync on startup when credentials exist
 if (hasHub()) syncFromHub();
 
