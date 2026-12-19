@@ -2054,19 +2054,22 @@ function maybeWakeDesktopAgents(msg){
 function connectHubWs(){
   if (!hasHub() || __ws) return;
   try {
-    const wsUrl = hubBase().replace(/^http/, "ws") + "/ws?token=" + encodeURIComponent(hubStore.token);
+    const lastId = STATE.messages.reduce((mx, x) => Math.max(mx, Number(x.id) || 0), 0);
+    const wsUrl = hubBase().replace(/^http/, "ws") + "/ws?token=" + encodeURIComponent(hubStore.token) + "&last_message_id=" + lastId;
     __ws = new WebSocket(wsUrl);
     __ws.onmessage = (ev) => {
       try {
         const d = JSON.parse(ev.data);
-        if (d.type === "message" && d.message){
+        if ((d.type === "message.created" || d.type === "message") && d.message){
           const m = mapHubMsg(d.message);
           if (!STATE.messages.some(x => x.id === m.id)){
             STATE.messages.push(m);
-            renderRoomStream();
+            if (m.room.startsWith("chat-") && typeof renderDirectChat === "function") renderDirectChat();
+            else if (m.room.startsWith("grup-") && typeof renderGroups === "function") renderGroups();
+            else renderRoomStream();
             maybeWakeDesktopAgents(m);
           }
-        } else if (d.type === "task" || d.type === "task_updated") {
+        } else if (d.type === "task.created" || d.type === "task.updated" || d.type === "task" || d.type === "task_updated") {
           hubApi("/tasks").then(r => {
             if (r && Array.isArray(r.tasks)) {
               STATE.tasks = r.tasks.map(t => ({
@@ -2078,13 +2081,13 @@ function connectHubWs(){
               renderBoard(); renderPulse();
             }
           }).catch(() => {});
-        } else if (d.type === "status" && d.agent_id) {
+        } else if ((d.type === "agent.status" || d.type === "status") && d.agent_id) {
           const a = STATE.agents.find(x => x.id === String(d.agent_id).toLowerCase());
           if (a && d.status) { a.status = d.status; renderAccounts(); renderPulse(); }
         }
       } catch(_) {}
     };
-    __ws.onclose = () => { __ws = null; };
+    __ws.onclose = () => { __ws = null; if (hasHub()) setTimeout(connectHubWs, 3000); };
   } catch(_) {}
 }
 
