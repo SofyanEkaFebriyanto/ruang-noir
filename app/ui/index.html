@@ -287,6 +287,23 @@
   .quota-fill.low{background:var(--danger)}
   .quota-pct{font-family:var(--mono);font-weight:700;color:var(--text-strong);min-width:34px;text-align:right}
   .acct-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);width:100%}
+  .acct-wake{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;width:100%;
+    color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acct-wake::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+  .acct-wake.mengirim,.acct-wake.terkirim{color:var(--accent)}
+  .acct-wake.menunggu{color:var(--warn)}
+  .acct-wake.berhasil{color:var(--ok)}
+  .acct-wake.gagal{color:var(--danger)}
+  .wake-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;
+    padding:4px 10px;border-radius:var(--r-pill);background:var(--surface);color:var(--text-muted);
+    border:1px solid var(--border);white-space:nowrap}
+  .wake-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+  .wake-pill.mengirim,.wake-pill.terkirim{color:var(--accent)}
+  .wake-pill.menunggu{color:var(--warn)}
+  .wake-pill.berhasil{color:var(--ok)}
+  .wake-pill.gagal{color:var(--danger)}
+  .bridge-result{font-size:12px;color:var(--text-muted);white-space:pre-wrap;word-break:break-word;
+    border-top:1px solid var(--border);padding-top:8px;margin-top:8px;width:100%}
   .tank-foot{padding:10px 12px;border-top:1px solid var(--border);display:flex;gap:8px}
   .tank-foot .btn-primary{flex:1;height:38px;font-size:12.5px}
 
@@ -840,6 +857,8 @@
               <button id="modeLiveBtn" type="button">Tampilan asli</button>
             </div>
             <button class="btn-sm desktop-only" id="handoverBtn" type="button">Oper konteks</button>
+            <span class="wake-pill desktop-only" id="wakeStatusPill" role="status" hidden></span>
+            <button class="btn-sm desktop-only" id="autoWakeAgentBtn" type="button" aria-pressed="true">Auto agent aktif</button>
             <button class="btn-sm desktop-only" id="wakeNowBtn" type="button">Bangunkan</button>
             <button class="btn-icon desktop-only" id="exportChatBtn" type="button" title="Ekspor Markdown" aria-label="Ekspor obrolan ke Markdown">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1115,6 +1134,9 @@ const STATE = {
   recipient: "all",
   sortQuota: false,
   autoWake: true,
+  autoWakeAgents: {},
+  wakeStatus: {},
+  bridgeResults: {},
   activeAgent: "rakit",
   activeGroup: null,
   selectedTask: "RK-042",
@@ -1304,6 +1326,7 @@ function renderAccounts(){
         <span class="quota-pct">${a.quotaLeft}%</span>
       </div>
       <div class="acct-meta"><span>${a.plan} · ${a.tags.map(t=>"#"+t).join(" ")}</span><span>${a.reset}</span></div>
+      ${STATE.wakeStatus[a.id] ? `<div class="acct-wake ${STATE.wakeStatus[a.id].state}" data-wake-for="${a.id}">Wake ${esc(STATE.wakeStatus[a.id].label)}</div>` : ""}
     </button>`;
   }).join("") || `<div class="state-box"><b>Tidak ada agent yang cocok</b><p>Hapus kata pencarian atau ubah filter status.</p></div>`;
   $("acctList").querySelectorAll("[data-acct]").forEach(btn => btn.onclick = () => {
@@ -1332,7 +1355,14 @@ $("autoWakeBtn").onclick = () => {
   $("setNotifyBtn").textContent = STATE.autoWake ? "Aktif" : "Mati";
   toast(STATE.autoWake ? "Auto-wake aktif" : "Auto-wake dimatikan");
 };
-$("refreshQuotaBtn").onclick = () => toast("Kuota 6 akun diperbarui");
+$("refreshQuotaBtn").onclick = () => {
+  const inv = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
+    || (window.__TAURI__ && window.__TAURI__.invoke) || null;
+  if (!inv) { toast("Cek kuota panel hanya di app desktop Linux"); return; }
+  inv("check_quota", { agent: STATE.activeAgent })
+    .then(() => toast("Membaca kuota @" + STATE.activeAgent + " dari panel"))
+    .catch(e => toast("Cek kuota gagal: " + (e.message || e)));
+};
 
 /* ROOM STREAM */
 function renderRoomChips(){
@@ -1499,6 +1529,8 @@ function renderDirectChat(){
   $("chatAgentTitle").textContent = a.name;
   $("chatAgentSub").textContent = `${a.role} · ${a.plan} · kuota ${a.quotaLeft}% tersisa`;
   $("liveProfile").textContent = a.id;
+  if (typeof renderWakePill === "function") renderWakePill();
+  if (typeof renderBridgeResult === "function") renderBridgeResult();
   const lines = STATE.directChats[a.id] || [];
   $("chatTextStream").innerHTML = lines.map(l => `
     <div class="msg${l.mine?" mine":""}" style="--msg-accent:var(--${a.id})">
@@ -1523,7 +1555,80 @@ $("chatSendBtn").onclick = () => {
   $("chatInput").value = ""; renderDirectChat();
   toast("Pesan masuk antrean akun " + STATE.activeAgent);
 };
-$("wakeNowBtn").onclick = () => toast(`Bangunkan @${STATE.activeAgent} terkirim`);
+/* WAKE STATUS PER AGENT: mengirim, terkirim, menunggu, berhasil, gagal */
+const WAKE_LABELS = {
+  mengirim: "mengirim",
+  terkirim: "terkirim, menunggu panel",
+  menunggu: "menunggu cooldown",
+  berhasil: "berhasil",
+  gagal: "gagal"
+};
+function setWakeStatus(agent, state, detail){
+  const label = WAKE_LABELS[state] + (detail ? " · " + detail : "");
+  STATE.wakeStatus[agent] = { state, label, at: Date.now() };
+  renderAccounts();
+  renderWakePill();
+}
+function renderWakePill(){
+  const pill = $("wakeStatusPill");
+  if (!pill) return;
+  const w = STATE.wakeStatus[STATE.activeAgent];
+  pill.hidden = !w;
+  if (w) {
+    pill.className = "wake-pill desktop-only " + w.state;
+    pill.textContent = "Wake " + w.label;
+  }
+  const tgl = $("autoWakeAgentBtn");
+  if (tgl) {
+    const on = STATE.autoWakeAgents[STATE.activeAgent] !== false;
+    tgl.setAttribute("aria-pressed", String(on));
+    tgl.textContent = on ? "Auto agent aktif" : "Auto agent mati";
+  }
+}
+async function wakeAgentNow(agent, text, opts = {}){
+  const inv = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
+    || (window.__TAURI__ && window.__TAURI__.invoke) || null;
+  if (!inv) {
+    setWakeStatus(agent, "gagal", "hanya di app desktop");
+    toast("Wake hanya tersedia di app desktop Linux");
+    return "unavailable";
+  }
+  setWakeStatus(agent, "mengirim");
+  try {
+    const r = await inv("wake_agent", {
+      agent,
+      text,
+      autoOpen: opts.autoOpen !== false,
+      append: !!opts.append
+    });
+    if (typeof r === "string" && r.startsWith("cooldown:")) {
+      setWakeStatus(agent, "menunggu", r.slice("cooldown:".length));
+      return r;
+    }
+    setWakeStatus(agent, "terkirim");
+    return r;
+  } catch (e) {
+    setWakeStatus(agent, "gagal", String(e.message || e).slice(0, 80));
+    return "error";
+  }
+}
+$("autoWakeAgentBtn").onclick = () => {
+  const id = STATE.activeAgent;
+  STATE.autoWakeAgents[id] = STATE.autoWakeAgents[id] === false ? true : false;
+  renderWakePill();
+  toast(STATE.autoWakeAgents[id] ? `Auto-wake @${id} aktif` : `Auto-wake @${id} dimatikan`);
+};
+$("wakeNowBtn").onclick = async () => {
+  const agent = STATE.activeAgent;
+  const draft = $("chatInput").value.trim();
+  const text = draft || `Bangun, @${agent}. Cek Ruang Noir, ada yang menunggu kamu.`;
+  const r = await wakeAgentNow(agent, text, { autoOpen: true, append: false });
+  if (r === "dispatched" && draft) {
+    // Draft composer hanya dibersihkan sesudah panel lapor berhasil,
+    // lihat handler rn-bridge kind wake. Di sini cukup tandai.
+    STATE.wakeStatus[agent].pendingDraft = draft;
+  }
+};
 function exportCurrentChat(){
   const a = STATE.activeAgent;
   const lines = STATE.directChats[a] || [];
@@ -2086,8 +2191,14 @@ function maybeWakeDesktopAgents(msg){
   const targets = Array.isArray(msg.recipients) && msg.recipients.length ? msg.recipients : [];
   targets.forEach(t => {
     const id = String(t || "").toLowerCase();
-    if (!id || id === "owner" || id === "all" || id === "semua" || id === author) return;
-    inv("wake_agent", { agentId: id, reason: msg.body || "ws_message" }).catch(() => {});
+    if (!id || id === "owner" || id === "sofyan" || id === "all" || id === "semua" || id === author) return;
+    if (STATE.autoWakeAgents[id] === false) return;
+    if (!STATE.agents.some(a => a.id === id)) return;
+    const body = String(msg.body || "").trim().slice(0, 800);
+    const text = body
+      ? `Pesan baru di Ruang Noir untuk @${id}: ${body}`
+      : `Pesan baru di Ruang Noir untuk @${id}. Cek hub dan balas di sana.`;
+    wakeAgentNow(id, text, { autoOpen: true, append: false });
   });
 }
 
@@ -2665,21 +2776,134 @@ connectHubWs = function(){
   }
 };
 
-// Expose all remaining Tauri desktop bridge commands safely
+// Expose all remaining Tauri desktop bridge commands safely.
+// Nama argumen harus cocok persis dengan parameter Rust (camelCase).
 window.rnBridge = {
   openPanel: (agent) => tauriInvoke()?.("open_panel", { agent }),
   closePanels: () => tauriInvoke()?.("close_panels"),
   reloadPanel: (agent) => tauriInvoke()?.("reload_panel", { agent }),
   setAgents: (agents) => tauriInvoke()?.("set_agents", { agents }),
   getAgents: () => tauriInvoke()?.("get_agents"),
+  wakeAgent: (agent, text, opts = {}) => wakeAgentNow(agent, text, opts),
   probePanel: (agent) => tauriInvoke()?.("probe_panel", { agent }),
   checkQuota: (agent) => tauriInvoke()?.("check_quota", { agent }),
   checkTasks: (agent) => tauriInvoke()?.("check_tasks", { agent }),
-  readChat: (agent) => tauriInvoke()?.("read_chat", { agent }),
-  processAlertStep: (agent, step) => tauriInvoke()?.("process_alert_step", { agent, step }),
-  recordQuota: (agent, remaining) => tauriInvoke()?.("record_quota", { agent, remaining }),
+  readChat: (agent, limit) => tauriInvoke()?.("read_chat", { agent, limit: limit || null }),
+  processAlertStep: (agent, working, approval, lines) =>
+    tauriInvoke()?.("process_alert_step", { agent, working: !!working, approval: !!approval, lines: lines || [] }),
+  recordQuota: (agent, loggedIn, fresh) =>
+    tauriInvoke()?.("record_quota", { agent, loggedIn: loggedIn ?? null, fresh: fresh || null }),
   bestAgent: (exclude) => tauriInvoke()?.("best_agent", { exclude: exclude || null }),
 };
+
+/* Hasil bridge per agent. Payload.agent dari Rust adalah sumber kebenaran,
+   hasil disimpan per agent dan hanya ditampilkan untuk agent aktif, jadi
+   probe/kuota/tugas tidak nyasar saat pindah panel. */
+const __bridgeRetries = {};
+function bridgeSummary(kind, data){
+  if (!data || typeof data !== "object") return "Hasil kosong";
+  if (data.error && !data.ok) return "Gagal: " + data.error;
+  if (kind === "probe") {
+    if (!data.loggedIn) return "Belum login di panel";
+    return "Login" + (data.working ? ", sedang bekerja" : ", siap")
+      + (data.needsApproval ? ", menunggu approve" : "");
+  }
+  if (kind === "quota") {
+    if (data.pending) return "Kuota sedang dibaca, menunggu hasil";
+    if (data.loggedIn === false) return "Belum login, kuota tidak terbaca";
+    const parts = [data.planLabel, data.planValue, data.resetText, data.extraValue].filter(Boolean);
+    return parts.length ? parts.join(" · ") : "Kuota terbaca tanpa rincian";
+  }
+  if (kind === "tasks") {
+    const list = Array.isArray(data.tasks) ? data.tasks : [];
+    if (!list.length) return "Tidak ada tugas terjadwal aktif";
+    return list.map(t => (t.paused ? "[jeda] " : "") + t.title + (t.next ? " · " + t.next : "")).join("\n");
+  }
+  if (kind === "chat") {
+    const lines = Array.isArray(data.lines) ? data.lines : [];
+    const head = data.working ? "Sedang bekerja" : "Siap";
+    const tail = lines.slice(-3).map(l => (l.mine ? "Sofyan: " : "Agent: ") + String(l.text || "").slice(0, 160)).join("\n");
+    return head + (data.pendingApproval ? ", menunggu approve" : "") + (tail ? "\n" + tail : "");
+  }
+  if (kind === "wake") {
+    return data.ok ? "Wake berhasil terkirim ke panel"
+      : "Wake gagal di tahap " + (data.stage || "?") + ": " + (data.error || "tidak diketahui");
+  }
+  return JSON.stringify(data).slice(0, 300);
+}
+function renderBridgeResult(){
+  const box = $("brResult");
+  if (!box) return;
+  const agent = STATE.activeAgent || "rakit";
+  const byKind = STATE.bridgeResults[agent] || {};
+  const kinds = Object.keys(byKind);
+  if (!kinds.length) {
+    box.textContent = "Belum ada hasil bridge untuk @" + agent + ". Jalankan Probe, Cek Quota, atau Cek Tugas.";
+    return;
+  }
+  box.textContent = kinds.map(k => "@" + agent + " · " + k + ": " + byKind[k].summary).join("\n");
+}
+function handleBridgePayload(payload){
+  if (!payload || typeof payload !== "object") return;
+  const agent = String(payload.agent || "").toLowerCase();
+  const kind = String(payload.kind || "");
+  const data = payload.data || {};
+  if (!agent || !["probe", "quota", "tasks", "chat", "wake"].includes(kind)) return;
+  STATE.bridgeResults[agent] = STATE.bridgeResults[agent] || {};
+  STATE.bridgeResults[agent][kind] = { summary: bridgeSummary(kind, data), data, at: Date.now() };
+  const acct = STATE.agents.find(a => a.id === agent);
+  if (kind === "wake") {
+    if (data.ok) {
+      const pending = STATE.wakeStatus[agent] && STATE.wakeStatus[agent].pendingDraft;
+      setWakeStatus(agent, "berhasil");
+      if (pending && $("chatInput").value.trim() === pending) $("chatInput").value = "";
+    } else {
+      setWakeStatus(agent, "gagal", String(data.error || "panel menolak").slice(0, 80));
+    }
+  }
+  if (kind === "probe" && acct) {
+    acct.status = !data.loggedIn ? "login" : data.needsApproval ? "waiting" : data.working ? "working" : "idle";
+    renderAccounts(); renderPulse();
+  }
+  if (kind === "quota") {
+    if (data.pending) {
+      const key = agent + ":quota";
+      __bridgeRetries[key] = (__bridgeRetries[key] || 0) + 1;
+      if (__bridgeRetries[key] <= 12) setTimeout(() => window.rnBridge.checkQuota(agent)?.catch(() => {}), 1500);
+    } else {
+      __bridgeRetries[agent + ":quota"] = 0;
+      if (acct && typeof data.planUsedPercent === "number") {
+        acct.quotaLeft = Math.max(0, Math.min(100, 100 - data.planUsedPercent));
+        if (data.planLabel) acct.plan = data.planLabel;
+        if (data.resetText) acct.reset = data.resetText;
+        renderAccounts(); renderDirectChat(); renderPulse();
+      }
+      if (typeof data.loggedIn === "boolean") {
+        window.rnBridge.recordQuota(agent, data.loggedIn, typeof data.planUsedPercent === "number" ? {
+          plan_label: data.planLabel || null,
+          plan_used_percent: data.planUsedPercent,
+          extra_used_percent: typeof data.extraUsedPercent === "number" ? data.extraUsedPercent : null,
+          reset_text: data.resetText || null,
+          updated_at_ms: Date.now()
+        } : null)?.catch(() => {});
+      }
+    }
+  }
+  if (kind === "tasks" && data && !data.ok && data.error) {
+    const key = agent + ":tasks";
+    __bridgeRetries[key] = (__bridgeRetries[key] || 0) + 1;
+    if (__bridgeRetries[key] <= 6) setTimeout(() => window.rnBridge.checkTasks(agent)?.catch(() => {}), 1200);
+  } else if (kind === "tasks") {
+    __bridgeRetries[agent + ":tasks"] = 0;
+  }
+  renderBridgeResult();
+}
+(function listenBridge(){
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && typeof ev.listen === "function") {
+    ev.listen("rn-bridge", (e) => handleBridgePayload(e && e.payload));
+  }
+})();
 
 // Add Desktop Bridge card in Pengaturan when running inside Tauri desktop
 (function mountDesktopBridgeCard(){
@@ -2696,9 +2920,13 @@ window.rnBridge = {
       <button class="btn-sm" type="button" id="brReloadPanelBtn">Reload Panel</button>
       <button class="btn-sm" type="button" id="brProbeBtn">Probe</button>
       <button class="btn-sm" type="button" id="brQuotaBtn">Cek Quota</button>
+      <button class="btn-sm" type="button" id="brTasksBtn">Cek Tugas</button>
+      <button class="btn-sm" type="button" id="brChatBtn">Baca Chat</button>
+      <button class="btn-sm" type="button" id="brWakeBtn">Bangunkan</button>
       <button class="btn-sm" type="button" id="brBestBtn">Best Agent</button>
       <button class="btn-sm" type="button" id="brAgentsBtn">Daftar Agent</button>
     </div>
+    <div class="bridge-result" id="brResult" role="status"></div>
   </div>`;
   stack.appendChild(card);
   const runBr = async (label, fn) => {
@@ -2712,8 +2940,13 @@ window.rnBridge = {
   $("brReloadPanelBtn").onclick = () => runBr("Reload Panel", () => window.rnBridge.reloadPanel(act()));
   $("brProbeBtn").onclick = () => runBr("Probe", () => window.rnBridge.probePanel(act()));
   $("brQuotaBtn").onclick = () => runBr("Cek Quota", () => window.rnBridge.checkQuota(act()));
+  $("brTasksBtn").onclick = () => runBr("Cek Tugas", () => window.rnBridge.checkTasks(act()));
+  $("brChatBtn").onclick = () => runBr("Baca Chat", () => window.rnBridge.readChat(act(), 12));
+  $("brWakeBtn").onclick = () => runBr("Bangunkan", () =>
+    window.rnBridge.wakeAgent(act(), `Bangun, @${act()}. Cek Ruang Noir, ada yang menunggu kamu.`, { autoOpen: true, append: false }));
   $("brBestBtn").onclick = () => runBr("Best Agent", () => window.rnBridge.bestAgent(null));
   $("brAgentsBtn").onclick = () => runBr("Agents", () => window.rnBridge.getAgents());
+  renderBridgeResult();
 })();
 
 // Wire PR #20 Hub endpoints to UI buttons (groups turn/stop, external agent ask, SKILL.md parse/compose, handoff)
