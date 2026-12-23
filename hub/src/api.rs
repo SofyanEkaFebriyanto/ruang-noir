@@ -1,4 +1,7 @@
-use crate::auth::{authenticate, random_hex, require_admin, require_agent, require_owner, Caller};
+use crate::auth::{
+    authenticate, random_hex, require_admin, require_agent, require_owner, require_owner_or_scope,
+    Caller, PERMISSION_SCOPES, SCOPE_DECISIONS_APPROVE,
+};
 use crate::core::{
     ack_messages_for_agent, agent_poll, approve_task_owner, can_access_attachment,
     choose_decision, create_task, list_agents_public, list_audit, list_messages_for_owner,
@@ -149,23 +152,68 @@ pub struct Choose {
     pub choice: String,
 }
 
+/// Resolve keputusan: owner selalu boleh, agent hanya dengan scope
+/// decisions:approve exact di hub (mis. token shell NoirOS). Scope lain
+/// dan "*" wilayah tugas tidak memberi hak ini.
+fn resolve_decision(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: i64,
+    choice: &str,
+) -> Result<serde_json::Value, CoreError> {
+    let caller = auth_req(state, headers)?;
+    let actor_kind = match &caller {
+        Caller::Owner { .. } => "owner",
+        Caller::Agent { .. } => "agent",
+    };
+    let res = {
+        let mut db = state.db.lock().unwrap();
+        let actor =
+            require_owner_or_scope(&db, &caller, SCOPE_DECISIONS_APPROVE).map_err(map_auth_err)?;
+        choose_decision(&mut db, &actor, actor_kind, id, choice)?
+    };
+    emit(state, res.decision_event.clone());
+    if let Some(task) = res.linked_task {
+        emit(state, serde_json::json!({"type": "task.updated", "task": task}));
+    }
+    Ok(res.decision_event)
+}
+
 pub async fn choose_decision_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     Json(input): Json<Choose>,
 ) -> Result<Json<serde_json::Value>, CoreError> {
-    let caller = auth_req(&state, &headers)?;
-    let actor = require_owner(&caller).map_err(map_auth_err)?.to_string();
-    let res = {
-        let mut db = state.db.lock().unwrap();
-        choose_decision(&mut db, &actor, id, &input.choice)?
+    Ok(Json(resolve_decision(&state, &headers, id, &input.choice)?))
+}
+
+#[derive(Deserialize)]
+pub struct Resolve {
+    pub choice: String,
+    /// Klaim klien, tidak dipercaya buat audit. Actor asli dari token.
+    #[allow(dead_code)]
+    pub via: Option<String>,
+}
+
+/// Bentuk yang dipakai shell NoirOS: choice approve atau reject,
+/// dipetakan ke pilihan hub Setujui atau Tolak / Revisi.
+pub async fn resolve_decision_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(input): Json<Resolve>,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let choice = match input.choice.as_str() {
+        "approve" => "Setujui",
+        "reject" => "Tolak / Revisi",
+        other => {
+            return Err(CoreError::BadRequest(format!(
+                "pilihan resolve tidak valid: {other}, harus approve atau reject"
+            )))
+        }
     };
-    emit(&state, res.decision_event.clone());
-    if let Some(task) = res.linked_task {
-        emit(&state, serde_json::json!({"type": "task.updated", "task": task}));
-    }
-    Ok(Json(res.decision_event))
+    Ok(Json(resolve_decision(&state, &headers, id, choice)?))
 }
 
 #[derive(Deserialize)]
@@ -469,6 +517,71 @@ pub async fn set_agent_active_handler(
         crate::mcp::invalidate_agent_sessions(&state.mcp_sessions, &agent_id);
     }
     Ok(Json(serde_json::json!({"agent_id": agent_id, "is_active": input.is_active})))
+}
+
+#[derive(Deserialize)]
+pub struct ScopesReq {
+    pub scopes: Vec<String>,
+}
+
+/// Atur scope izin agent, admin saja. Daftar yang dikirim menggantikan
+/// scope izin lama (jadi bisa mencabut), wilayah tugas yang sudah ada
+/// dipertahankan. Scope di luar daftar izin yang dikenal ditolak,
+/// termasuk "admin" dan "*".
+pub async fn set_agent_scopes_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(agent_id): Path<String>,
+    Json(input): Json<ScopesReq>,
+) -> Result<Json<serde_json::Value>, CoreError> {
+    let caller = auth_req(&state, &headers)?;
+    require_admin(&caller).map_err(map_auth_err)?;
+    let actor = require_owner(&caller).map_err(map_auth_err)?.to_string();
+    let mut wanted: Vec<String> = Vec::new();
+    for s in &input.scopes {
+        let norm = s.trim().to_ascii_lowercase();
+        if !PERMISSION_SCOPES.contains(&norm.as_str()) {
+            return Err(CoreError::BadRequest(format!(
+                "scope izin tidak dikenal: {s}"
+            )));
+        }
+        if !wanted.contains(&norm) {
+            wanted.push(norm);
+        }
+    }
+    let scopes = {
+        let db = state.db.lock().unwrap();
+        let current: Option<String> = db
+            .query_row(
+                "SELECT scopes FROM agents WHERE agent_id = ?1 AND agent_type = 'agent'",
+                params![agent_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| CoreError::NotFound(format!("agent '{agent_id}' tidak ditemukan")))?;
+        let current: Vec<String> =
+            serde_json::from_str(&current.unwrap_or_default()).unwrap_or_default();
+        let mut merged: Vec<String> = current
+            .into_iter()
+            .filter(|s| !PERMISSION_SCOPES.iter().any(|p| s.eq_ignore_ascii_case(p)))
+            .collect();
+        merged.extend(wanted.iter().cloned());
+        db.execute(
+            "UPDATE agents SET scopes = ?1 WHERE agent_id = ?2 AND agent_type = 'agent'",
+            params![serde_json::to_string(&merged).unwrap(), agent_id],
+        )?;
+        crate::core::write_audit(
+            &db,
+            &actor,
+            "agent.scopes_changed",
+            "agent",
+            &agent_id,
+            serde_json::json!({"permission_scopes": wanted}),
+        )?;
+        merged
+    };
+    Ok(Json(
+        serde_json::json!({"agent_id": agent_id, "scopes": scopes}),
+    ))
 }
 
 #[derive(Deserialize)]

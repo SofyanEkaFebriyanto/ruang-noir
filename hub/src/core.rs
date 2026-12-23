@@ -869,9 +869,13 @@ pub fn reject_task_owner(
     })
 }
 
+/// actor_kind: "owner" atau "agent" (agent berscope decisions:approve,
+/// mis. shell NoirOS). chosen_by menyimpan actor apa adanya dan audit
+/// menyimpan actor_kind, supaya jelas siapa yang resolve.
 pub fn choose_decision(
     conn: &mut Connection,
     actor: &str,
+    actor_kind: &str,
     decision_id: i64,
     choice: &str,
 ) -> Result<DecisionChoiceResult, CoreError> {
@@ -905,9 +909,9 @@ pub fn choose_decision(
             let task = fetch_task_by_ref(tx, &tid.to_string())?;
             if task.status == "menunggu_persetujuan" {
                 let (to, note) = if choice == "Setujui" {
-                    (TaskStatus::Selesai, Some("Disetujui via Ruang Tim"))
+                    (TaskStatus::Selesai, Some("Disetujui via keputusan hub"))
                 } else {
-                    (TaskStatus::Ditolak, Some("Ditolak via Ruang Tim"))
+                    (TaskStatus::Ditolak, Some("Ditolak via keputusan hub"))
                 };
                 let (updated, _) =
                     finalize_task_owner(tx, actor, &tid.to_string(), to, note, false)?;
@@ -920,7 +924,7 @@ pub fn choose_decision(
             "decision.resolved",
             "decision",
             &decision_id.to_string(),
-            serde_json::json!({"choice": choice}),
+            serde_json::json!({"choice": choice, "actor_kind": actor_kind}),
         )?;
         Ok(DecisionChoiceResult {
             decision_event: serde_json::json!({
@@ -928,6 +932,7 @@ pub fn choose_decision(
                 "id": decision_id,
                 "chosen": choice,
                 "chosen_by": actor,
+                "actor_kind": actor_kind,
             }),
             linked_task,
         })

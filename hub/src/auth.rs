@@ -92,3 +92,53 @@ pub fn require_agent(caller: &Caller) -> Result<&str, StatusCode> {
         Caller::Owner { .. } => Err(StatusCode::FORBIDDEN),
     }
 }
+
+/// Scope izin yang dikenal hub. Kolom agents.scopes juga memuat wilayah
+/// tugas (mis. "coding"), jadi scope izin hanya cocok exact match.
+/// "*" wilayah tugas (Noir) sengaja TIDAK memberi scope izin apa pun.
+pub const PERMISSION_SCOPES: [&str; 5] = [
+    "hub:read",
+    "chat:write",
+    "tasks:read",
+    "tasks:write",
+    "decisions:approve",
+];
+
+pub const SCOPE_DECISIONS_APPROVE: &str = "decisions:approve";
+
+pub fn agent_has_scope(conn: &Connection, agent_id: &str, scope: &str) -> Result<bool, StatusCode> {
+    let scopes_json: Option<String> = conn
+        .query_row(
+            "SELECT scopes FROM agents
+             WHERE agent_id = ?1 AND agent_type = 'agent' AND is_active = 1",
+            params![agent_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(scopes_json) = scopes_json else {
+        return Ok(false);
+    };
+    let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+    Ok(scopes.iter().any(|s| s.eq_ignore_ascii_case(scope)))
+}
+
+/// Owner selalu boleh. Agent hanya boleh bila scopes-nya memuat scope izin
+/// itu exact. Mengembalikan actor buat chosen_by dan audit: "sofyan" buat
+/// owner, agent_id (mis. "shell") buat agent berscope.
+pub fn require_owner_or_scope(
+    conn: &Connection,
+    caller: &Caller,
+    scope: &str,
+) -> Result<String, StatusCode> {
+    match caller {
+        Caller::Owner { actor, .. } => Ok(actor.clone()),
+        Caller::Agent { agent_id } => {
+            if agent_has_scope(conn, agent_id, scope)? {
+                Ok(agent_id.clone())
+            } else {
+                Err(StatusCode::FORBIDDEN)
+            }
+        }
+    }
+}
