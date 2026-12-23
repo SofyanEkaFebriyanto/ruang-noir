@@ -87,6 +87,19 @@ pub(crate) async fn open_panel_inner(
         .add_child(
             tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url))
                 .data_directory(data_dir)
+                // Panel hanya boleh navigasi di muse.ai dan subdomainnya.
+                // Tautan keluar dari sesi Muse tidak membuka situs lain di
+                // dalam panel berprofile login.
+                .on_navigation(|url| {
+                    if url.scheme() == "about" {
+                        return true;
+                    }
+                    url.scheme() == "https"
+                        && url
+                            .host_str()
+                            .map(|h| h == "muse.ai" || h.ends_with(".muse.ai"))
+                            .unwrap_or(false)
+                })
                 .on_document_title_changed(move |wv, title| {
                     if let Some(payload) = bridge::parse_bridge_title(&agent_for_cb, &title) {
                         let _ = wv.app_handle().emit("rn-bridge", payload);
